@@ -11,6 +11,7 @@ python -m src.cluster_figures    # Step 4 -> figures/cluster_*.png
 python -m src.per_type_models    # Step 5 -> per_type_predictions.parquet, report/tables/models_*.csv, figures/models_*.png
 python -m src.training_regimes   # Step 6 -> regime_predictions.parquet, report/tables/regimes_*.csv, figures/regimes_*.png
 python -m src.robustness         # Step 7 -> report/tables/robustness_*.csv, figures/robustness_*.png (seconds; reuses predictions)
-python -m src.q1_global          # Question 1 -> q1_predictions.parquet, report/tables/q1_*.csv, figures/q1_*.png (~2 min)
-python -m src.q2_grouping        # Question 2 -> report/tables/q2_*.csv, figures/q2_*.png (seconds)
+python -m src.q1_global          # Question 1 -> q1_predictions.parquet, report/tables/q1_*.csv, figures/q1_*.png (~4 min)
+python -m src.q2_hard_matches    # Question 2 -> report/tables/q2_*.csv, figures/q2_hard_matches.png (~1 min)
+python -m src.q3_vs_market       # Question 3 -> report/tables/q3_*.csv, figures/q3_vs_market.png (~1 min)
 python -m src.make_output        # report/all_results.md (every result table in one file)

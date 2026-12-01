@@ -11,7 +11,7 @@ cart,T,segment,all,"{'max_depth': 3, 'min_samples_leaf': 100}",1.004573609297963
 random_forest,F1,segment,all,"{'max_depth': 3, 'min_samples_leaf': 20}",1.0113218076544155,1140,1140.0,380,1
 random_forest,F2,segment,all,"{'max_depth': 8, 'min_samples_leaf': 20}",1.0035734547502655,1140,1140.0,380,1
 random_forest,F3,segment,all,"{'max_depth': 8, 'min_samples_leaf': 50}",1.004243900373724,1140,1140.0,380,1
-random_forest,T,segment,all,"{'max_depth': 3, 'min_samples_leaf': 50}",1.0071240229822949,1140,1140.0,380,1
+random_forest,T,segment,all,"{'max_depth': 3, 'min_samples_leaf': 50}",1.007124022982295,1140,1140.0,380,1
 lightgbm,F1,segment,all,"{'num_leaves': 4, 'min_data_in_leaf': 30, 'lambda_l2': 1.0, 'n_rounds': 114}",1.002047581713321,1140,1140.0,380,1
 lightgbm,F2,segment,all,"{'num_leaves': 4, 'min_data_in_leaf': 30, 'lambda_l2': 1.0, 'n_rounds': 206}",0.9955262009750213,1140,1140.0,380,1
 lightgbm,F3,segment,all,"{'num_leaves': 4, 'min_data_in_leaf': 60, 'lambda_l2': 10.0, 'n_rounds': 133}",1.0085662474394774,1140,1140.0,380,1
@@ -24,6 +24,10 @@ mlp,F1,segment,all,{'alpha': 10.0},1.0047511279952834,1140,1140.0,380,1
 mlp,F2,segment,all,{'alpha': 10.0},0.9907271525177432,1140,1140.0,380,1
 mlp,F3,segment,all,{'alpha': 30.0},1.0005812635562896,1140,1140.0,380,1
 mlp,T,segment,all,{'alpha': 10.0},1.0075616998486736,1140,1140.0,380,1
+deep_mlp,F1,segment,all,{'alpha': 30.0},1.0070403819908822,1140,1140.0,380,1
+deep_mlp,F2,segment,all,{'alpha': 10.0},1.0016328242728705,1140,1140.0,380,1
+deep_mlp,F3,segment,all,{'alpha': 30.0},1.0020869639840873,1140,1140.0,380,1
+deep_mlp,T,segment,all,{'alpha': 10.0},1.0086338568691273,1140,1140.0,380,1
 strength_baseline,-,segment,all,{'C': 100},0.9782879411059437,1520,1520.0,380,2
 logit,F1,segment,all,{'C': 0.03},0.9850368620406472,1520,1520.0,380,2
 logit,F2,segment,all,{'C': 0.01},0.975668219230499,1520,1520.0,380,2
@@ -49,6 +53,10 @@ mlp,F1,segment,all,{'alpha': 30.0},0.9810088719406838,1520,1520.0,380,2
 mlp,F2,segment,all,{'alpha': 30.0},0.9708918864158261,1520,1520.0,380,2
 mlp,F3,segment,all,{'alpha': 30.0},0.9786916302682384,1520,1520.0,380,2
 mlp,T,segment,all,{'alpha': 10.0},0.9733171872102159,1520,1520.0,380,2
+deep_mlp,F1,segment,all,{'alpha': 10.0},0.9788444237767415,1520,1520.0,380,2
+deep_mlp,F2,segment,all,{'alpha': 30.0},0.972395277174942,1520,1520.0,380,2
+deep_mlp,F3,segment,all,{'alpha': 30.0},0.9758939958402367,1520,1520.0,380,2
+deep_mlp,T,segment,all,{'alpha': 10.0},0.974981569571429,1520,1520.0,380,2
 strength_baseline,-,segment,all,{'C': 100},0.9487865572711269,1900,1900.0,380,3
 logit,F1,segment,all,{'C': 0.01},0.9654812510842932,1900,1900.0,380,3
 logit,F2,segment,all,{'C': 0.01},0.9470484860418771,1900,1900.0,380,3
@@ -74,6 +82,10 @@ mlp,F1,segment,all,{'alpha': 30.0},0.9637670967375199,1900,1900.0,380,3
 mlp,F2,segment,all,{'alpha': 30.0},0.9454946973153248,1900,1900.0,380,3
 mlp,F3,segment,all,{'alpha': 30.0},0.950202338389087,1900,1900.0,380,3
 mlp,T,segment,all,{'alpha': 10.0},0.9393659993399941,1900,1900.0,380,3
+deep_mlp,F1,segment,all,{'alpha': 10.0},0.9622624163438581,1900,1900.0,380,3
+deep_mlp,F2,segment,all,{'alpha': 30.0},0.945100018575906,1900,1900.0,380,3
+deep_mlp,F3,segment,all,{'alpha': 30.0},0.9465502707533143,1900,1900.0,380,3
+deep_mlp,T,segment,all,{'alpha': 10.0},0.9393472611353394,1900,1900.0,380,3
 strength_baseline,-,segment,all,{'C': 0.1},0.988106813035398,2280,2280.0,380,4
 logit,F1,segment,all,{'C': 0.01},0.9964515457710919,2280,2280.0,380,4
 logit,F2,segment,all,{'C': 0.003},0.9888034231031473,2280,2280.0,380,4
@@ -83,8 +95,8 @@ cart,F1,segment,all,"{'max_depth': 6, 'min_samples_leaf': 100}",1.00503636294161
 cart,F2,segment,all,"{'max_depth': 6, 'min_samples_leaf': 100}",1.0018503738414908,2280,2280.0,380,4
 cart,F3,segment,all,"{'max_depth': 2, 'min_samples_leaf': 20}",1.0131427854294714,2280,2280.0,380,4
 cart,T,segment,all,"{'max_depth': 6, 'min_samples_leaf': 100}",0.998994613474476,2280,2280.0,380,4
-random_forest,F1,segment,all,"{'max_depth': 8, 'min_samples_leaf': 20}",0.984550387076128,2280,2280.0,380,4
-random_forest,F2,segment,all,"{'max_depth': 8, 'min_samples_leaf': 50}",0.9827768790966387,2280,2280.0,380,4
+random_forest,F1,segment,all,"{'max_depth': 8, 'min_samples_leaf': 20}",0.9845503870761281,2280,2280.0,380,4
+random_forest,F2,segment,all,"{'max_depth': 8, 'min_samples_leaf': 50}",0.9827768790966386,2280,2280.0,380,4
 random_forest,F3,segment,all,"{'max_depth': 3, 'min_samples_leaf': 50}",0.9814428201358193,2280,2280.0,380,4
 random_forest,T,segment,all,"{'max_depth': 3, 'min_samples_leaf': 50}",0.9863271626846893,2280,2280.0,380,4
 lightgbm,F1,segment,all,"{'num_leaves': 15, 'min_data_in_leaf': 30, 'lambda_l2': 10.0, 'n_rounds': 114}",0.9892420445040985,2280,2280.0,380,4
@@ -99,3 +111,7 @@ mlp,F1,segment,all,{'alpha': 10.0},0.992640158312125,2280,2280.0,380,4
 mlp,F2,segment,all,{'alpha': 30.0},0.9886327255760182,2280,2280.0,380,4
 mlp,F3,segment,all,{'alpha': 30.0},0.9898918118511388,2280,2280.0,380,4
 mlp,T,segment,all,{'alpha': 10.0},0.9830960990410174,2280,2280.0,380,4
+deep_mlp,F1,segment,all,{'alpha': 10.0},0.9931744049347633,2280,2280.0,380,4
+deep_mlp,F2,segment,all,{'alpha': 100.0},0.9880892772594113,2280,2280.0,380,4
+deep_mlp,F3,segment,all,{'alpha': 100.0},0.9862371965343913,2280,2280.0,380,4
+deep_mlp,T,segment,all,{'alpha': 10.0},0.9858968389435324,2280,2280.0,380,4
