@@ -1,12 +1,12 @@
-# Predicting Premier League Match Outcomes by Strength Gap
+# Predicting Premier League Match Outcomes
 
-Probabilistic forecasts of English Premier League results (home win / draw / away win) from pre-match data, with an analysis of how predictability changes with the strength gap between the two teams.
+We predict home win / draw / away win for English Premier League matches using only data available before kick-off. Then we check whether close matches and one-sided matches differ in how predictable they are.
 
 *Columbia University · Data Analysis and Machine Learning (DAML) · Group 8*
 
 ## Table of Contents
 
-- [Overview](#overview)
+- [Research Questions](#research-questions)
 - [Results](#results)
 - [Repository Structure](#repository-structure)
 - [Installation](#installation)
@@ -16,49 +16,56 @@ Probabilistic forecasts of English Premier League results (home win / draw / awa
 - [Documentation](#documentation)
 - [Acknowledgments](#acknowledgments)
 
-## Overview
+## Research Questions
 
-Some football matches are far easier to forecast than others. This project quantifies that effect on 3,040 Premier League matches (2008/09–2015/16) and asks three questions:
+We first predict, then group. The grouping step builds on what the prediction step finds.
 
-1. Can unsupervised learning separate *even*, *middle* and *lopsided* matches, and do these types differ in outcomes and predictability?
-2. Within each type, how close do models get to the betting market, and which pre-match features add value?
-3. Should models be trained on matches of the same type, on all matches, or on a combination of both?
+1. **Which model and which features predict match outcomes best?** We train on all matches and compare six models and four feature sets.
+2. **Does the strength gap between the two teams change how predictable a match is? Does training a separate model for each group help?** Question 1 shows that the strength gap is the main signal. So we group matches into *even*, *middle* and *lopsided* by strength gap, and compare per-group models with the global model from Question 1.
 
-All features use information available before kick-off. Bookmaker odds serve only as a benchmark and are never used as model inputs. Models are evaluated with a rolling, season-by-season backtest on four held-out seasons (2012/13–2015/16, 1,520 matches).
+Data: 3,040 matches from 2008/09 to 2015/16. We test on four seasons (2012/13–2015/16, 1,520 matches). Bookmaker odds are used only as a reference point, never as a model input.
 
 ## Results
 
-**Overall performance** on all 1,520 test matches. Lower log loss is better. *Gap closed* measures how much of the distance from the historical-frequency baseline to the market a method covers.
+We score models with **log loss** (lower is better). Guessing 1/3 for every outcome gives 1.099. *Gap closed* shows how far a model gets from the frequency baseline (0%) to the betting market (100%).
 
-| Method | Log loss | Gap closed |
-|---|---|---|
-| Frequency baseline (historical outcome shares) | 1.0735 | 0% |
-| Player ratings only (logistic regression) | 1.0041 | 71% |
-| XGBoost (best feature set) | 0.9970 | 78% |
-| Random forest (best feature set) | 0.9890 | 86% |
-| Goal-difference gap only (logistic regression) | 0.9862 | 89% |
-| Logistic regression, team performance features | 0.9853 | 90% |
-| **Blend of per-type and global logistic regression** | **0.9836** | **92%** |
-| Betting market (benchmark) | 0.9754 | 100% |
+### Question 1: which model and features work best
 
-**By match type** (pooled test seasons):
+All 1,520 test matches:
 
-| Match type | Test matches | Draw rate | Market improvement over frequency baseline | Gap closed by goal-difference model |
-|---|---|---|---|---|
-| Even | 413 | 30.0% | 0.7% | 66% |
-| Middle | 670 | 27.6% | 6.8% | 71% |
-| Lopsided | 437 | 17.6% | 19.2% | 99% |
+| Method | Log loss | Gap closed | Accuracy |
+|---|---|---|---|
+| Frequency baseline (past outcome shares) | 1.0735 | 0% | 44.3% |
+| Player ratings only (best model) | 1.0028 | 72% | 50.3% |
+| Decision tree (best feature set) | 1.0042 | 71% | 52.2% |
+| Logistic regression on goal-difference gap only | 0.9874 | 88% | 52.6% |
+| **Best on validation: MLP, ratings + team performance** | **0.9900** | **85%** | **51.3%** |
+| Logistic regression, team performance | 0.9839 | 91% | 52.9% |
+| Best on test: MLP, team performance | 0.9818 | 93% | 53.0% |
+| Betting market (reference) | 0.9754 | 100% | 53.6% |
 
-**Main findings**
+- **Information matters more than the model.** Team performance (goal difference over the last 38 matches) holds almost all the signal. This one variable alone closes 88% of the gap.
+- **Adding team performance to player ratings helps** (significant for 5 of 6 models). Adding ratings to team performance does not help. Recent form and match context do not help.
+- **Models are close, except the decision tree.** On the validation seasons, the other five models are within 0.004 of each other. The model picked on validation (MLP) is only mid-ranked on the test seasons, so no model is clearly best.
 
-- **Predictability is driven by the strength gap.** Evenly matched games are close to random even for the market, while lopsided games are largely predictable.
-- **A single feature carries most of the signal.** The difference in average goal difference over the last 38 matches, used in a logistic regression, matches or nearly matches every more complex alternative.
-- **Results-based strength beats player ratings.** Goal difference contains almost all the information in FIFA ratings, but not the reverse.
-- **Model complexity is not the bottleneck.** Tree ensembles clearly improve on a single decision tree but never beat logistic regression; ensembling adds robustness rather than accuracy. The remaining gap to the market is concentrated in middle-type matches, where information such as injuries and team news matters most.
+### Question 2: does grouping by strength gap help
+
+| Match type | Test matches | Draw rate | Market vs frequency baseline | Per-group model | Global model | Average of both |
+|---|---|---|---|---|---|---|
+| Even | 413 | 30.0% | 0.7% better | 1.0716 | 1.0828 | 1.0748 |
+| Middle | 670 | 27.6% | 6.8% better | 1.0442 | 1.0248 | 1.0329 |
+| Lopsided | 437 | 17.6% | 19.2% better | 0.8522 | 0.8489 | 0.8494 |
+| All | 1,520 | 25.4% | 8.6% better | 0.9965 | 0.9900 | 0.9915 |
+
+Log loss of the model picked in Question 1 (MLP, ratings + team performance), trained three ways.
+
+- **Predictability depends a lot on the strength gap.** Even matches are close to random, even for the market. Lopsided matches are much easier.
+- **Per-group models do not help.** Overall they are significantly worse than the global model (+0.0065). The middle group loses the most, because each group has fewer matches and a narrow range of strength gaps. Across all 25 model and feature combinations, the per-group model is never significantly better overall.
+- **Averaging the two is about the same as the global model.** It is better in the even group and worse in the middle group.
 
 <p align="center">
-  <img src="figures/cluster_segment_overview.png" width="85%"><br>
-  <em>Outcome shares by match type (left) and how much the market improves on the frequency baseline in each type (right).</em>
+  <img src="figures/q2_outcomes_predictability.png" width="90%"><br>
+  <em>Left: outcome shares by match type. Right: how much better than the frequency baseline each method is, by match type.</em>
 </p>
 
 ## Repository Structure
@@ -67,20 +74,20 @@ All features use information available before kick-off. Bookmaker odds serve onl
 .
 ├── README.md
 ├── requirements.txt
-├── run_all.sh               # Runs the full pipeline end to end
+├── run_all.sh               # Runs the full pipeline
 ├── src/                     # Pipeline code (one module per step)
-├── figures/                 # All figures (PNG), regenerated by the pipeline
+├── figures/                 # All figures (PNG)
 ├── report/
-│   ├── report_en.md         # Full report (English)
+│   ├── report_en.md         # Earlier full report (older question order)
 │   └── tables/              # Result tables (CSV)
 ├── docs/
-│   └── technical_notes.md   # Pipeline outputs and data-processing decisions
+│   └── technical_notes.md   # Pipeline outputs and data decisions
 └── data/processed/          # Intermediate files (created by the pipeline, not tracked)
 ```
 
 ## Installation
 
-Requires Python 3.10 or later (developed with Python 3.12).
+Requires Python 3.10 or later.
 
 ```bash
 git clone https://github.com/David926926/EPL_forecast.git
@@ -90,65 +97,64 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
+On macOS, LightGBM also needs OpenMP: `brew install libomp`.
+
 ## Data
 
-The raw data is the [European Soccer Database](https://www.kaggle.com/datasets/hugomathien/soccer) on Kaggle (a single SQLite file, about 300 MB). It is not included in this repository because of its size.
+The raw data is the [European Soccer Database](https://www.kaggle.com/datasets/hugomathien/soccer) on Kaggle (one SQLite file, about 300 MB). It is not in this repository.
 
 1. Download the dataset from Kaggle and unzip it.
-2. Place `database.sqlite` in the repository root.
+2. Put `database.sqlite` in the repository root.
 
-Only the English Premier League matches (league ID 1729) from 2008/09 to 2015/16 are used. The database is read-only; every intermediate file is rebuilt from it.
+We use only English Premier League matches (league ID 1729) from 2008/09 to 2015/16.
 
 ## Reproducing the Results
 
-Run the full pipeline from the repository root:
+Run everything from the repository root:
 
 ```bash
 bash run_all.sh
 ```
 
-This takes about 20 minutes on a laptop and regenerates all intermediate data, figures and result tables, plus a local `report/all_results.md` that collects every table in one file (not tracked in git). The steps can also be run individually, in this order:
+This takes about 20 minutes. You can also run the steps one by one, in this order:
 
 | Step | Command | Output |
 |---|---|---|
 | 1. Extract matches | `python -m src.build_matches` | `data/processed/matches.parquet` |
 | 2. Build features | `python -m src.features` | `data/processed/features.parquet` |
-| 3. Market benchmark | `python -m src.market` | `data/processed/market.parquet`, baseline scores |
-| Leakage checks | `python -m src.checks` | Assertion checks (stops on failure) |
+| 3. Market reference | `python -m src.market` | `data/processed/market.parquet` |
+| Leakage checks | `python -m src.checks` | Stops if a check fails |
 | 4. Match types | `python -m src.clustering` | `data/processed/segments.parquet`, `report/tables/cluster_*.csv` |
 | 4. Figures | `python -m src.cluster_figures` | `figures/cluster_*.png` |
-| 5. Per-type models | `python -m src.per_type_models` | `report/tables/models_*.csv`, `figures/models_*.png` (about 5 min) |
-| 6. Training regimes and ensembles | `python -m src.training_regimes` | `report/tables/regimes_*.csv`, `figures/regimes_*.png` (about 6 min) |
+| 5. Per-group models | `python -m src.per_type_models` | `report/tables/models_*.csv`, `figures/models_*.png` (about 4 min) |
+| 6. Training regimes | `python -m src.training_regimes` | `report/tables/regimes_*.csv`, `figures/regimes_*.png` (about 6 min) |
 | 7. Robustness checks | `python -m src.robustness` | `report/tables/robustness_*.csv`, `figures/robustness_*.png` |
-| Result tables | `python -m src.make_output` | `report/all_results.md` (local file collecting every table) |
+| **Question 1** | `python -m src.q1_global` | `report/tables/q1_*.csv`, `figures/q1_*.png` (about 2 min) |
+| **Question 2** | `python -m src.q2_grouping` | `report/tables/q2_*.csv`, `figures/q2_*.png` |
+| Result tables | `python -m src.make_output` | `report/all_results.md` (local only) |
 
-All random seeds are fixed, so the numbers in the [Results](#results) section should be reproduced exactly.
+All random seeds are fixed. Small differences can appear with different library versions.
 
 ## Methodology
 
-- **Features**: three nested layers, all computed as home minus away and only from matches played before kick-off:
-  1. FIFA ratings of the starting XI by position;
-  2. team performance (goal difference and shots on target per match over the last 38 matches, promoted-club flags);
-  3. recent form and match context (5-match form, head-to-head record, rest days, season stage, rotation).
-- **Match types**: a Gaussian mixture model on three absolute strength-gap variables, with clusters merged into even, middle and lopsided types by a rule fixed in advance.
-- **Models**: multinomial logistic regression, CART, random forest, LightGBM, XGBoost and an MLP, tuned on a validation season and refit once before testing.
-- **Training regimes**: per-type training, global training, a fixed 50/50 blend of the two, and an equal-weight average of the six models.
-- **Evaluation**:
-  - metric: multinomial log loss, with Brier score and RPS as checks;
-  - validation: a four-fold expanding-window backtest;
-  - uncertainty: 95% confidence intervals from a paired bootstrap, cross-checked with a round-level block bootstrap;
-  - calibration: reliability curves.
-
-See the [full report](report/report_en.md) for details.
+- **Features** (home minus away, built only from matches before kick-off):
+  - F1: FIFA ratings of the starting XI by position;
+  - F2: F1 + team performance (goal difference and shots on target per match over the last 38 matches, promoted-club flags);
+  - F3: F2 + recent form and match context (last 5 matches, head-to-head, rest days, season stage, rotation);
+  - T: team performance only, to test the layers in the other order.
+- **Models**: logistic regression, decision tree, random forest, LightGBM, XGBoost and MLP.
+- **Question 1**: every model is trained on all matches and tuned on the validation season. The best model is chosen by validation log loss, not by test results.
+- **Question 2**: a Gaussian mixture model groups matches by three strength-gap measures (absolute goal-difference gap, rating gap and form gap). We compare per-group training, global training (Question 1) and a 50/50 average of the two, on the same test matches.
+- **Evaluation**: four-fold rolling backtest (train on past seasons, tune on the next, test on the one after). 95% confidence intervals come from a paired bootstrap.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [`report/report_en.md`](report/report_en.md) | Full report: evaluation method, modeling pipeline, results and interpretation of every figure |
+| [`report/report_en.md`](report/report_en.md) | Earlier full report. It uses the old question order (grouping first), but most numbers still apply. |
 | [`report/tables/`](report/tables/) | All result tables (CSV) |
 | [`docs/technical_notes.md`](docs/technical_notes.md) | Pipeline outputs and data-processing details |
 
 ## Acknowledgments
 
-Match data comes from the [European Soccer Database](https://www.kaggle.com/datasets/hugomathien/soccer) by Hugo Mathien on Kaggle; use of the data is subject to the terms stated there.
+Match data comes from the [European Soccer Database](https://www.kaggle.com/datasets/hugomathien/soccer) by Hugo Mathien on Kaggle. Use of the data follows the terms stated there.
