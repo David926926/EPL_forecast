@@ -14,4 +14,5 @@ python -m src.robustness         # Step 7 -> report/tables/robustness_*.csv, fig
 python -m src.q1_global          # Question 1 -> q1_predictions.parquet, report/tables/q1_*.csv, figures/q1_*.png (~4 min)
 python -m src.q2_hard_matches    # Question 2 -> report/tables/q2_*.csv, figures/q2_hard_matches.png (~1 min)
 python -m src.q3_vs_market       # Question 3 -> report/tables/q3_*.csv, figures/q3_vs_market.png (~1 min)
+python -m src.export_dashboard   # dashboard/data.js for dashboard/index.html (seconds)
 python -m src.make_output        # report/all_results.md (every result table in one file)

@@ -12,6 +12,7 @@ We predict home win / draw / away win for English Premier League matches using o
 - [Installation](#installation)
 - [Data](#data)
 - [Reproducing the Results](#reproducing-the-results)
+- [Dashboard](#dashboard)
 - [Methodology](#methodology)
 - [Documentation](#documentation)
 - [Acknowledgments](#acknowledgments)
@@ -94,6 +95,7 @@ All 1,520 test matches:
 ├── run_all.sh               # Runs the full pipeline
 ├── src/                     # Pipeline code (one module per step)
 ├── figures/                 # All figures (PNG)
+├── dashboard/               # Interactive dashboard (index.html + data.js)
 ├── report/
 │   ├── report_en.md         # Earlier full report (older question order)
 │   └── tables/              # Result tables (CSV)
@@ -149,9 +151,19 @@ This takes about 20 minutes. You can also run the steps one by one, in this orde
 | **Question 1** | `python -m src.q1_global` | `report/tables/q1_*.csv`, `figures/q1_*.png` (about 4 min) |
 | **Question 2** | `python -m src.q2_hard_matches` | `report/tables/q2_*.csv`, `figures/q2_hard_matches.png` |
 | **Question 3** | `python -m src.q3_vs_market` | `report/tables/q3_*.csv`, `figures/q3_vs_market.png` |
+| Dashboard data | `python -m src.export_dashboard` | `dashboard/data.js` |
 | Result tables | `python -m src.make_output` | `report/all_results.md` (local only) |
 
 All random seeds are fixed. Small differences can appear with different library versions.
+
+## Dashboard
+
+`dashboard/` holds an interactive dashboard for the showcase: a match centre (pick any test match and see our model's and the bookmakers' probabilities), then the results for each question.
+
+- **Open it:** double-click `dashboard/index.html`. It works in any browser without a server. It needs an internet connection once to load the d3 charting library.
+- **Update the numbers:** after rerunning the pipeline, run `python -m src.export_dashboard`. This rewrites `dashboard/data.js`.
+- **Edit it:** change `dashboard/index.html` directly (text, layout, charts) and commit as usual. Each part of the page that shows data has a `data-draw="name"` attribute, and the script that fills it starts with `dash.draw('name', ...)`.
+- **Put it online (optional):** a repository admin can turn on GitHub Pages for the `dashboard/` folder.
 
 ## Methodology
 
