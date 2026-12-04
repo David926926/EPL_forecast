@@ -8,6 +8,9 @@ FIGURES = ROOT / "figures"
 MATCHES_PATH = PROCESSED / "matches.parquet"
 FEATURES_PATH = PROCESSED / "features.parquet"
 MARKET_PATH = PROCESSED / "market.parquet"
+SEGMENTS_PATH = PROCESSED / "segments.parquet"
+TABLES = ROOT / "report" / "tables"
+KEY_FEATURE_PATH = TABLES / "q1_key_feature.csv"   # written by src.q1_global, read by src.clustering
 
 EPL_LEAGUE_ID = 1729
 SEASONS = [f"{y}/{y + 1}" for y in range(2008, 2016)]

@@ -1,11 +1,12 @@
-"""Unified train -> tune on val -> refit on train+val -> predict test, shared by Steps 5-6.
+"""Shared model code: train -> tune on val -> refit on train+val -> predict test, for Q1 and Q2.
 
-Every run targets one match type `segment` (even / middle / lopsided); evaluation is ALWAYS on the
-matches of that type. Training regimes (which matches a model learns from):
-  "segment"   only matches of that type in the fold's train (and val) seasons  [Step 5, per-type model]
-  "global"    all matches, weight 1                                             [Step 6 global model]
-Hyper-parameters are chosen by log loss on the fold's VAL matches of that type, then the model is
-refit on train+val with those settings and predicts the TEST matches of that type exactly once.
+Backtest splits come straight from config.FOLDS (train / val / test seasons); they do not depend on the
+match groups, so Q1 runs before the grouping. `fit_predict` takes two row masks:
+  tr  the rows a model learns from while tuning (e.g. all train matches, or one group's train matches)
+  va  the rows used to choose the hyper-parameters by log loss (all val matches, or one group's)
+The model is then refit on tr | va with the chosen settings and predicts EVERY test match once. It also
+returns predictions for EVERY val match from the train-only fit with the chosen settings, which Q2 uses
+to choose the blend weight on the validation season.
 """
 import itertools
 import warnings
@@ -23,33 +24,48 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 import xgboost as xgb
 
-from src.clustering import SEGMENTS_PATH
-from src.config import FEATURES_PATH, MARKET_PATH
-from src.evaluate import log_loss
+from src.config import FEATURES_PATH, FOLDS, MARKET_PATH, SEGMENTS_PATH
+from src.evaluate import P_COLS, log_loss
 from src.features import BINARY_COLS, FEATURE_SETS
 
 warnings.filterwarnings("ignore", category=UserWarning)
 warnings.filterwarnings("ignore", category=FutureWarning)
 FEATURE_SETS = {"Strength": ["gd38_diff"], **FEATURE_SETS}
 SEED = 0
+MODEL_ORDER = ["logit", "cart", "random_forest", "lightgbm", "xgboost", "mlp", "deep_mlp"]
+LAYERS = ["F1", "F2", "F3"]          # nested layers
+ALL_LAYERS = LAYERS + ["T"]           # + reverse-order reference (team performance only)
+LAYER_LABEL = {"F1": "F1", "F2": "F1+F2", "F3": "F1+F2+F3", "T": "T"}
+INCREMENTS = [("F2", "F1", "F2 vs F1"), ("F3", "F2", "F3 vs F2"), ("F2", "T", "F2 vs T")]
+GROUP_COLS = ["segment", "p_even", "p_middle", "p_lopsided"]
 
 
-def load_fold(fold):
+def _split(season, fold):
+    return np.select([season.isin(fold["train"]), season.eq(fold["val"]), season.eq(fold["test"])],
+                     ["train", "val", "test"], "unused")
+
+
+def fold_splits():
+    """Long table (fold, match_api_id, season, split) for every non-warm-up match, from config.FOLDS."""
+    f = pd.read_parquet(FEATURES_PATH, columns=["match_api_id", "season", "is_warmup"])
+    f = f[f.is_warmup == 0]
+    return pd.concat([pd.DataFrame({"fold": fold["fold"], "match_api_id": f.match_api_id.to_numpy(),
+                                    "season": f.season.to_numpy(), "split": _split(f.season, fold)})
+                      for fold in FOLDS], ignore_index=True)
+
+
+def load_fold(fold, groups=False):
+    """Features + market odds (baseline only) + this fold's split; with groups=True also the fold's match
+    groups from src.clustering (segment and membership p_even / p_middle / p_lopsided)."""
     f = pd.read_parquet(FEATURES_PATH)
+    f = f[f.is_warmup == 0]
     mk = pd.read_parquet(MARKET_PATH)[["match_api_id", "p_mkt_H", "p_mkt_D", "p_mkt_A"]]
-    lab = pd.read_parquet(SEGMENTS_PATH)
-    lab = lab[lab.fold == fold["fold"]][["match_api_id", "split", "segment", "p_even", "p_middle", "p_lopsided"]]
-    return f.merge(mk, on="match_api_id").merge(lab, on="match_api_id")
-
-
-def regime_rows(d, split, regime, segment):
-    s = d[d.split.isin(split)]
-    if regime == "segment":
-        s = s[s.segment == segment]
-        return s, np.ones(len(s))
-    if regime == "global":
-        return s, np.ones(len(s))
-    raise ValueError(regime)
+    d = f.merge(mk, on="match_api_id")
+    d["split"] = _split(d.season, fold)
+    if groups:
+        lab = pd.read_parquet(SEGMENTS_PATH)
+        d = d.merge(lab[lab.fold == fold["fold"]][["match_api_id"] + GROUP_COLS], on="match_api_id")
+    return d.reset_index(drop=True)
 
 
 # ------------------------------------------------------------------ models
@@ -174,45 +190,73 @@ class XGB:
         return self.m.predict_proba(X)
 
 
-MODELS = {"logit": LR, "cart": CART, "random_forest": RF, "lightgbm": LGBM, "xgboost": XGB, "mlp": MLP}
+class DeepMLP:
+    """Deeper neural network for Q1: two hidden layers (32, 16), ReLU, L2 weight decay tuned on val;
+    lbfgs; probabilities averaged over 5 seeds (same reasons as MLP above)."""
+    name = "deep_mlp"
+    grid = [{"alpha": a} for a in [1.0, 3.0, 10.0, 30.0, 100.0]]
+
+    def fit(self, X, y, w, p, X_val=None, y_val=None):
+        self.ms = []
+        for s in range(5):
+            m = make_pipeline(_scaler(X.columns), MLPClassifier((32, 16), alpha=p["alpha"], solver="lbfgs",
+                                                                  max_iter=3000, random_state=s))
+            self.ms.append(m.fit(X, y))
+        return self
+
+    def predict_proba(self, X):
+        return np.mean([m.predict_proba(X) for m in self.ms], axis=0)
+
+
+MODELS = {"logit": LR, "cart": CART, "random_forest": RF, "lightgbm": LGBM, "xgboost": XGB, "mlp": MLP,
+          "deep_mlp": DeepMLP}
 
 
 # ------------------------------------------------------------------ one run
-def run(d, model_name, layer, regime, segment):
-    """Tune on the val matches of `segment`, refit on train+val, predict its test matches."""
-    cols = FEATURE_SETS[layer]
-    Model = MODELS[model_name]
-    tr, w_tr = regime_rows(d, ["train"], regime, segment)
-    va = d[(d.split == "val") & (d.segment == segment)]
-    te = d[(d.split == "test") & (d.segment == segment)]
-    trva, w_trva = regime_rows(d, ["train", "val"], regime, segment)
+def _frame(rows, P):
+    out = rows[["match_api_id", "season", "y_int"]].copy()
+    out[P_COLS] = P
+    return out
 
-    best, best_loss, best_extra = None, np.inf, {}
+
+def fit_predict(d, model_name, cols, tr, va):
+    """Tune on rows `va` (models fit on rows `tr`), refit on tr | va, predict every val and test match."""
+    Model = MODELS[model_name]
+    T, V = d[tr], d[va]
+    best, best_loss, best_m, best_extra = None, np.inf, None, {}
     for p in Model.grid:
-        m = Model().fit(tr[cols], tr.y_int.to_numpy(), w_tr, p, va[cols], va.y_int.to_numpy())
-        loss = log_loss(m.predict_proba(va[cols]), va.y_int)
+        m = Model().fit(T[cols], T.y_int.to_numpy(), np.ones(len(T)), p, V[cols], V.y_int.to_numpy())
+        loss = log_loss(m.predict_proba(V[cols]), V.y_int)
         if loss < best_loss:
-            best, best_loss = p, loss
+            best, best_loss, best_m = p, loss, m
             best_extra = {"n_rounds": m.n_rounds} if hasattr(m, "n_rounds") else {}
     final_p = {**best, **best_extra}
-    m = Model().fit(trva[cols], trva.y_int.to_numpy(), w_trva, final_p)
-    P = m.predict_proba(te[cols])
-    pred = te[["match_api_id", "season", "y_int"]].copy()
-    pred[["p_H", "p_D", "p_A"]] = P
-    meta = {"model": model_name, "layer": layer, "regime": regime, "segment": segment, "params": str(final_p),
-            "val_log_loss": best_loss, "n_train": len(trva), "eff_n_train": float(w_trva.sum()), "n_val": len(va)}
-    return pred, meta, m
+    all_val, all_test = d[d.split == "val"], d[d.split == "test"]
+    pred_val = _frame(all_val, best_m.predict_proba(all_val[cols]))
+    trva = d[tr | va]
+    m = Model().fit(trva[cols], trva.y_int.to_numpy(), np.ones(len(trva)), final_p)
+    pred_test = _frame(all_test, m.predict_proba(all_test[cols]))
+    meta = {"params": str(final_p), "val_log_loss": best_loss, "n_train": len(trva), "n_val": len(V)}
+    return pred_val, pred_test, meta, m
 
 
-def baselines(d, segment):
-    """Frequency (train+val shares of that type) and market predictions on the test matches of that type."""
-    trva = d[d.split.isin(["train", "val"]) & (d.segment == segment)]
-    te = d[(d.split == "test") & (d.segment == segment)]
+def run(d, model_name, layer, regime, segment):
+    """Per-group run (used by src.extra_models): learn from and tune on the matches of `segment` only
+    ("all" = every match) and return the predictions for that group's test matches."""
+    if regime != "segment":
+        raise ValueError(regime)
+    in_seg = np.ones(len(d), bool) if segment == "all" else (d.segment == segment).to_numpy()
+    _, pred, meta, m = fit_predict(d, model_name, FEATURE_SETS[layer], (d.split == "train").to_numpy() & in_seg,
+                                   (d.split == "val").to_numpy() & in_seg)
+    pred = pred[in_seg[(d.split == "test").to_numpy()]]
+    return pred, {"model": model_name, "layer": layer, "regime": regime, "segment": segment, **meta}, m
+
+
+def baselines(d, segment="all"):
+    """Frequency (train+val outcome shares of the group) and market predictions on the group's test matches."""
+    in_seg = d.split.notna() if segment == "all" else d.segment == segment
+    trva = d[d.split.isin(["train", "val"]) & in_seg]
+    te = d[(d.split == "test") & in_seg]
     freq = np.bincount(trva.y_int, minlength=3) / len(trva)
-    out = []
-    for name, P in [("frequency", np.tile(freq, (len(te), 1))),
-                    ("market", te[["p_mkt_H", "p_mkt_D", "p_mkt_A"]].to_numpy())]:
-        pred = te[["match_api_id", "season", "y_int"]].copy()
-        pred[["p_H", "p_D", "p_A"]] = P
-        out.append((name, pred))
-    return out
+    return [("frequency", _frame(te, np.tile(freq, (len(te), 1)))),
+            ("market", _frame(te, te[["p_mkt_H", "p_mkt_D", "p_mkt_A"]].to_numpy()))]

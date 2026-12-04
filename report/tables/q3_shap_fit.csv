@@ -1,0 +1,2 @@
+target,cv,oof_r2,oof_corr,matches
+model log loss minus market log loss,leave one test season out,0.0031878122348918403,0.15166995559122304,1520

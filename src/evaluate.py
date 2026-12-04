@@ -42,3 +42,35 @@ def score_table(df, prob_sets, y_col="y_int", by="season"):
             dd = d.dropna(subset=cols)
             rows.append({by or "group": g, "model": name, **score_all(dd[cols].values, dd[y_col].values)})
     return pd.DataFrame(rows)
+
+
+# ------------------------------------------------------------------ prediction tables
+# A prediction table has one row per (match, method) with columns p_H, p_D, p_A and y_int, plus
+# segment / model / layer / season. Shared by the Q1-Q3 modules.
+P_COLS = ["p_H", "p_D", "p_A"]
+
+
+def per_match_logloss(p):
+    P = p[P_COLS].to_numpy()
+    return -np.log(np.clip(P[np.arange(len(P)), p.y_int.to_numpy()], EPS, 1))
+
+
+def score(preds):
+    rows = []
+    for (seg, model, layer), g in preds.groupby(["segment", "model", "layer"]):
+        for key, gg in [("pooled", g)] + list(g.groupby("season")):
+            rows.append({"segment": seg, "model": model, "layer": layer, "season": key,
+                         **score_all(gg[P_COLS].to_numpy(), gg.y_int.to_numpy())})
+    return pd.DataFrame(rows)
+
+
+def summary(sc):
+    """Relative metrics per segment (pooled test): skill vs the segment's frequency baseline and the share of
+    the frequency-to-market gap closed. Needs the 'frequency' and 'market' rows (layer '-') in `sc`."""
+    p = sc[sc.season == "pooled"].copy()
+    ref = p[p.layer == "-"].pivot(index="segment", columns="model", values="log_loss")
+    p["ll_frequency"] = p.segment.map(ref.frequency)
+    p["ll_market"] = p.segment.map(ref.market)
+    p["skill"] = 1 - p.log_loss / p.ll_frequency
+    p["gap_closed"] = (p.ll_frequency - p.log_loss) / (p.ll_frequency - p.ll_market)
+    return p

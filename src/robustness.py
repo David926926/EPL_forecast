@@ -1,17 +1,22 @@
-"""Step 7: rolling-backtest robustness — per-season results, round-block bootstrap, calibration.
+"""Robustness of the main results: per-season results, round-block bootstrap, calibration.
 
-Uses the stored predictions of Steps 5-6 (no refitting). Key models per type:
-  frequency (in-type), market, gd38-only logit (per-type), logit F1 = player ratings only (per-type),
-  logit T = team performance only (per-type, global, and the 50/50 blend of the two).
+Uses the stored predictions of src.q2_groups (no refitting), which hold every test match under every way of
+predicting. Key forecasts, all scored on the same 1,520 test matches:
+  frequency (in-group)        the group's own train+val outcome shares
+  gd38-only (global)          one-feature logit on the 38-match goal-difference gap, all matches
+  logit F1 ratings (global)   logistic regression on player ratings only
+  final model (global)        the Q1 top-5 ensemble
+  final model (group models)  the same five members trained per group, weighted by membership
+  final model (blend)         0.5 x global + 0.5 x group models
+  market                      bookmaker consensus (benchmark only)
 Outputs
-  - per-season log loss of the key models, and 2015/16 (the proposal's original test) on its own;
-  - overall results on all 1,520 test matches (each type's predictions concatenated);
+  - per-season log loss of the key forecasts by group, and on all matches;
   - bootstrap CIs for key contrasts: match-level vs round-block (resample whole matchweeks
     (season, stage) to respect within-round correlation);
-  - calibration: reliability curves per type x outcome, calibration-in-the-large, ECE, and the
+  - calibration: reliability curves per group x outcome, calibration-in-the-large, ECE, and the
     calibration slope (one-vs-rest logistic regression of the outcome on logit(p); 1 = ideal,
     < 1 = over-confident, > 1 = under-confident).
-Writes report/tables/robustness_*.csv and figures/robustness_*.png. Run after src.training_regimes: python -m src.robustness
+Writes report/tables/robustness_*.csv and figures/robustness_*.png. Run after src.q2_groups: python -m src.robustness
 """
 import matplotlib
 
@@ -21,32 +26,32 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
-from src.clustering import SEGMENTS, TABLES, wilson
-from src.config import CLASSES, FEATURES_PATH, MARKET_PATH
+from src.clustering import SEGMENTS, wilson
+from src.config import CLASSES, FEATURES_PATH, MARKET_PATH, TABLES
 from src.evaluate import score_all
 from src.cluster_figures import AQUA, BLUE, INK, INK2, MUTED, ORANGE, SEG_NAME, SURFACE, YELLOW, save
-from src.training_regimes import PRED_PATH as STEP6_PRED
+from src.q2_groups import PRED_PATH as Q2_PRED
 
 KEY = {  # label -> (regime, model, layer)
-    "frequency": ("-", "frequency", "-"),
-    "gd38-only (per-type)": ("segment", "strength_baseline", "-"),
-    "logit F1 ratings (per-type)": ("segment", "logit", "F1"),
-    "logit T (per-type)": ("segment", "logit", "T"),
-    "logit T (global)": ("global", "logit", "T"),
-    "logit T (blend)": ("blend", "logit", "T"),
+    "frequency": ("-", "frequency_group", "-"),
+    "gd38-only (global)": ("global", "strength_baseline", "-"),
+    "logit F1 ratings (global)": ("global", "logit", "F1"),
+    "final model (global)": ("global", "ensemble_top5", "-"),
+    "final model (group models)": ("soft", "ensemble_top5", "-"),
+    "final model (blend)": ("blend", "ensemble_top5", "-"),
     "market": ("-", "market", "-"),
 }
-KEY_STYLE = {"frequency": (MUTED, (0, (1, 2)), "s"), "gd38-only (per-type)": ("#8a8984", (0, (5, 3)), "^"),
-             "logit F1 ratings (per-type)": (YELLOW, (0, (3, 1.5)), "v"),
-             "logit T (per-type)": (ORANGE, "-", "o"), "logit T (global)": (BLUE, "-", "o"),
-             "logit T (blend)": (AQUA, "-", "o"), "market": (INK, "-", "D")}
-CAL_MODELS = ["logit T (per-type)", "logit T (global)", "market"]
+KEY_STYLE = {"frequency": (MUTED, (0, (1, 2)), "s"), "gd38-only (global)": ("#8a8984", (0, (5, 3)), "^"),
+             "logit F1 ratings (global)": (YELLOW, (0, (3, 1.5)), "v"),
+             "final model (global)": (BLUE, "-", "o"), "final model (group models)": (ORANGE, "-", "o"),
+             "final model (blend)": (AQUA, "-", "o"), "market": (INK, "-", "D")}
+CAL_MODELS = ["final model (global)", "final model (blend)", "market"]
 N_BOOT = 2000
 P_COLS = ["p_H", "p_D", "p_A"]
 
 
 def load():
-    p = pd.read_parquet(STEP6_PRED)
+    p = pd.read_parquet(Q2_PRED)
     stage = pd.read_parquet(FEATURES_PATH)[["match_api_id", "stage"]]
     p = p.merge(stage, on="match_api_id")
     p["block"] = p.season + "-" + p.stage.astype(str)
@@ -70,8 +75,8 @@ def season_table(k):
 
 
 def overall_table(k):
-    """All 1,520 test matches: each type's predictions concatenated. 'frequency' here is the in-type
-    frequency; the global frequency baseline (all-match shares) is added for reference."""
+    """All 1,520 test matches. 'frequency' here is the in-group frequency; the frequency baseline over all
+    matches is added for reference."""
     rows = []
     for key, g in k.groupby("key"):
         for season, gg in [("pooled", g)] + list(g.groupby("season")):
@@ -85,11 +90,10 @@ def overall_table(k):
 
 
 # ------------------------------------------------------------------ bootstrap
-CONTRASTS = [("logit T (per-type)", "gd38-only (per-type)"), ("logit T (per-type)", "market"),
-             ("logit T (global)", "logit T (per-type)"), ("logit T (global)", "market"),
-             ("logit T (blend)", "logit T (global)"), ("logit T (blend)", "market"),
-             ("logit F1 ratings (per-type)", "gd38-only (per-type)"),
-             ("gd38-only (per-type)", "frequency"), ("market", "frequency")]
+CONTRASTS = [("final model (global)", "gd38-only (global)"), ("final model (global)", "market"),
+             ("final model (group models)", "final model (global)"), ("final model (blend)", "final model (global)"),
+             ("final model (blend)", "market"), ("logit F1 ratings (global)", "gd38-only (global)"),
+             ("gd38-only (global)", "frequency"), ("market", "frequency")]
 
 
 def boot_ci(d, blocks, rng):
@@ -158,7 +162,7 @@ def fig_seasons(st):
     axes[0].set_ylabel("Log loss (lower is better)")
     h, l = axes[0].get_legend_handles_labels()
     fig.legend(h, l, fontsize=8, ncol=7, loc="upper left", bbox_to_anchor=(0.01, 0.93))
-    fig.suptitle("Rolling backtest: log loss per test season and type (each panel has its own y-axis)",
+    fig.suptitle("Rolling backtest: log loss per test season and group (each panel has its own y-axis)",
                  x=0.01, ha="left", fontweight="bold", fontsize=11, y=0.99)
     fig.tight_layout(rect=[0, 0, 1, 0.88])
     save(fig, "robustness_season_logloss.png")
@@ -198,9 +202,10 @@ def fig_calibration(cv):
 
 def fig_bootstrap(bs):
     b = bs.copy()
-    b["label"] = b.segment.map({**SEG_NAME, "all": "All types"}) + ": " + b.contrast
-    keep = b.contrast.isin(["logit T (per-type) − gd38-only (per-type)", "logit T (per-type) − market",
-                            "logit T (global) − logit T (per-type)", "logit T (global) − market"])
+    b["label"] = b.segment.map({**SEG_NAME, "all": "All matches"}) + ": " + b.contrast
+    keep = b.contrast.isin(["final model (global) − gd38-only (global)", "final model (global) − market",
+                            "final model (group models) − final model (global)",
+                            "final model (blend) − final model (global)"])
     b = b[keep]
     fig, ax = plt.subplots(figsize=(8.5, 7))
     y = np.arange(len(b))

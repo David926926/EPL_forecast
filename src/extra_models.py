@@ -22,7 +22,7 @@ with paired bootstrap CIs against the Step 5 multinomial logit, the gd38-only lo
 
 Writes data/processed/extra_model_predictions.parquet, report/tables/extra_models_*.csv,
 figures/extra_models_logloss.png.
-Run after src.per_type_models: python -m src.extra_models
+Run after src.q2_groups (which writes the per-group predictions): python -m src.extra_models
 """
 import time
 
@@ -40,10 +40,13 @@ from sklearn.linear_model import PoissonRegressor
 from sklearn.pipeline import make_pipeline
 
 from src import modeling
-from src.clustering import SEGMENTS, TABLES
-from src.config import FOLDS, MATCHES_PATH, PROCESSED
-from src.modeling import _scaler, load_fold, run
-from src.per_type_models import ALL_LAYERS, PRED_PATH as STEP5_PRED, N_BOOT, per_match_logloss, score, summary
+from src.clustering import SEGMENTS
+from src.config import FOLDS, MATCHES_PATH, PROCESSED, TABLES
+from src.evaluate import per_match_logloss, score, summary
+from src.modeling import ALL_LAYERS, _scaler, load_fold, run
+from src.q2_groups import PER_TYPE_PATH as STEP5_PRED
+
+N_BOOT = 2000
 from src.cluster_figures import BLUE, INK2, MUTED, ORANGE, AQUA, SEG_NAME, SURFACE, save
 
 PRED_PATH = PROCESSED / "extra_model_predictions.parquet"
@@ -155,7 +158,7 @@ def fit_segment(segment):
     goals = pd.read_parquet(MATCHES_PATH, columns=["match_api_id", "home_team_goal", "away_team_goal"])
     preds, metas = [], []
     for fold in FOLDS:
-        d = load_fold(fold).merge(goals, on="match_api_id", how="left").reset_index(drop=True)
+        d = load_fold(fold, groups=True).merge(goals, on="match_api_id", how="left").reset_index(drop=True)
         assert d[["home_team_goal", "away_team_goal"]].notna().all().all()
         PoissonDC.goals = d[["home_team_goal", "away_team_goal"]]
         for model in NEW_MODELS:

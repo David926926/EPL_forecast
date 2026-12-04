@@ -1,0 +1,1083 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EPL Match Forecasts</title>
+<!--
+  Standalone version of the group's dashboard. Open this file in a browser (no server needed),
+  or publish the dashboard/ folder with GitHub Pages.
+  - Data: data.js, rebuilt from the pipeline by `python -m src.export_dashboard`.
+  - The page body below is the same as the hosted dashboard. The small "dash" runtime in <head>
+    stands in for the hosted one: dash.data(id) returns rows from data.js, dash.draw(name, fn)
+    fills every element with data-draw="name" and redraws it when its width changes.
+-->
+<style>
+:root {
+  --color-fg: #1d1d1b; --color-fg-muted: #6b6a66; --color-bg: #ffffff; --color-panel: #faf9f7;
+  --color-border-line: #e4e2dd; --color-ok: #2f8a4c; --color-warn: #b7791f; --color-bad: #c0392b;
+  --font-anthropic-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-anthropic-serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --cds-font-size-caption: 13px; --cds-font-size-body: 15px; --cds-font-size-heading: 19px; --cds-font-size-title: 26px;
+  --cds-font-weight-medium: 600;
+  --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 14px; --cds-gap-lg: 20px; --cds-gap-xl: 32px;
+  --cds-pad-xs: 4px; --cds-pad-sm: 8px; --cds-pad-md: 12px; --cds-pad-lg: 18px; --cds-pad-xl: 28px;
+  --cds-radius: 8px;
+  --cds-chart-muted: #b9b6ae; --cds-chart-grid: #ecebe7; --cds-chart-axis: #8f8c85; --cds-chart-reference: #8f8c85;
+  --cds-surface-popover: #ffffff; --cds-border: #dcd9d2; --cds-shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.12);
+  --cds-text-secondary: #5f5e5a;
+  --s1: #3b7bd9; --s2: #e4773f; --s3: #8a95a3; --s4: #9a6cc8;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-fg: #ecebe7; --color-fg-muted: #a3a19b; --color-bg: #1b1b1a; --color-panel: #232322;
+    --color-border-line: #3a3936; --color-ok: #5cc27e; --color-warn: #e0a545; --color-bad: #ef6b5e;
+    --cds-chart-muted: #6c6a65; --cds-chart-grid: #333230; --cds-chart-axis: #8f8c85; --cds-chart-reference: #8f8c85;
+    --cds-surface-popover: #2b2b29; --cds-border: #45443f; --cds-shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.5);
+    --cds-text-secondary: #b5b3ac;
+    --s1: #6c9ff0; --s2: #f08f5c; --s3: #9aa5b3; --s4: #b893e0;
+    color-scheme: dark;
+  }
+}
+html, body { margin: 0; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-anthropic-sans); font-size: var(--cds-font-size-body); }
+#dash-root { max-width: 1180px; margin: 0 auto; padding: 32px max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px)); }
+.dash-select { appearance: none; -webkit-appearance: none; font: inherit; color: var(--color-fg); background-color: var(--color-bg);
+  border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: 7px 30px 7px 10px; max-width: 100%;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23888'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; }
+.dash-skeleton { position: relative; color: transparent !important; }
+.dash-skeleton > * { visibility: hidden; }
+.dash-skeleton::after { content: ""; position: absolute; inset: 0; border-radius: 4px; background: var(--cds-chart-grid); }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="data.js"></script>
+<script>
+window.dash = (() => {
+  const draws = new Map();
+  const mounted = new WeakMap();
+  const onData = [];
+  const data = (id) => {
+    const rows = (window.DASH_DATA || {})[id];
+    if (!rows) return { status: 'error', data: [], message: `No data for "${id}" in data.js`, refreshing: false, truncated: false, meta: [] };
+    return { status: 'ok', data: rows, columns: rows.length ? Object.keys(rows[0]) : [], refreshing: false, truncated: false, meta: [] };
+  };
+  const run = (name, el) => {
+    const d = draws.get(name);
+    if (!d) return;
+    try {
+      if (typeof d === 'function') d(el);
+      else {
+        let made = mounted.get(el);
+        if (made === undefined && d.mount) { made = d.mount(el); mounted.set(el, made); }
+        if (d.update) d.update(el, made);
+      }
+    } catch (e) { console.error(`drawing "${name}" failed`, e); }
+  };
+  const draw = (name, fn) => {
+    if (fn) { draws.set(name, fn); return; }
+    document.querySelectorAll(`[data-draw="${name}"]`).forEach((el) => run(name, el));
+  };
+  const start = () => {
+    onData.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
+    for (const name of draws.keys()) draw(name);
+    const ro = new ResizeObserver((entries) => {
+      for (const { target, contentRect } of entries) {
+        const w = Math.round(contentRect.width);
+        if (target._w !== undefined && target._w !== w) run(target.dataset.draw, target);
+        target._w = w;
+      }
+    });
+    document.querySelectorAll('[data-draw]').forEach((el) => ro.observe(el));
+  };
+  return {
+    data, draw, onData: (f) => onData.push(f), colors: ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'],
+    setLink() {}, params: () => ({}), setParams() {}, resetParams() {}, refresh() {}, calc() {}, loader() {}, _start: start,
+  };
+})();
+</script>
+</head>
+<body>
+<div id="dash-root">
+<style>
+.epl { display: flex; flex-direction: column; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+.epl h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); line-height: 1.2; margin: 0; text-wrap: balance; }
+.epl h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0; text-wrap: balance; }
+.epl h3 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0; }
+.epl p { margin: 0; max-width: 72ch; line-height: 1.55; }
+.epl .muted { color: var(--color-fg-muted); }
+.epl .cap { font-size: var(--cds-font-size-caption); color: var(--cds-text-secondary); line-height: 1.5; }
+.epl .fig { font-variant-numeric: tabular-nums; font-weight: var(--cds-font-weight-medium); }
+.epl .head { display: flex; flex-direction: column; gap: var(--cds-gap-sm); }
+.epl .eyebrow { font-size: var(--cds-font-size-caption); text-transform: uppercase; letter-spacing: 0.07em; color: var(--color-fg-muted); }
+.epl .pitch { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--cds-gap-md); }
+.epl .card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); display: flex; flex-direction: column; gap: var(--cds-gap-sm); min-width: 0; }
+.epl .key { gap: var(--cds-gap-md); }
+.epl section { display: flex; flex-direction: column; gap: var(--cds-gap-md); scroll-margin-top: 16px; }
+.epl .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--cds-gap-lg); }
+.epl .two > * { min-width: 0; }
+
+.epl .bars { position: relative; display: flex; flex-direction: column; gap: var(--cds-gap-md); min-height: 160px; }
+.epl .bar-group { display: flex; flex-direction: column; gap: 5px; }
+.epl .bar-name { font-size: var(--cds-font-size-body); }
+.epl .bar-name.on { font-weight: var(--cds-font-weight-medium); }
+.epl .bar-line { display: grid; grid-template-columns: 7.5em 1fr 4.2em; align-items: center; gap: var(--cds-gap-sm); }
+.epl .bar-line.solo { grid-template-columns: 1fr 4.2em; }
+.epl .bar-sub { font-size: var(--cds-font-size-caption); color: var(--cds-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.epl .track { position: relative; height: 16px; border-radius: 3px; background: var(--cds-chart-grid); }
+.epl .fill { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.epl .fill.dim { opacity: 0.45; }
+.epl .zero { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--cds-chart-axis); }
+.epl .val { text-align: right; font-variant-numeric: tabular-nums; font-size: var(--cds-font-size-caption); color: var(--cds-text-secondary); }
+.epl .tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: 6px 8px; font-size: var(--cds-font-size-caption); color: var(--color-fg); max-width: 260px; z-index: 5; line-height: 1.4; }
+
+.epl .stack { display: flex; height: 26px; border-radius: 3px; overflow: hidden; }
+.epl .seg { display: flex; align-items: center; justify-content: center; min-width: 0; font-size: var(--cds-font-size-caption); color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+.epl .seg.hit { box-shadow: inset 0 0 0 3px var(--color-fg); }
+.epl .legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--cds-text-secondary); }
+.epl .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+.epl .tbl { overflow-x: auto; }
+.epl table { width: 100%; border-collapse: collapse; font-size: var(--cds-font-size-body); font-variant-numeric: tabular-nums; }
+.epl th, .epl td { padding: 7px 10px; border-bottom: 1px solid var(--color-border-line); text-align: left; vertical-align: top; }
+.epl th { font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); color: var(--color-fg-muted); white-space: nowrap; }
+.epl td.n, .epl th.n { text-align: right; white-space: nowrap; }
+.epl td.best { font-weight: var(--cds-font-weight-medium); }
+.epl .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: var(--cds-font-size-caption); border: 1px solid currentColor; white-space: nowrap; }
+.epl .chip.good { color: var(--color-ok); }
+.epl .chip.bad { color: var(--color-bad); }
+.epl .chip.flat { color: var(--color-fg-muted); }
+.epl .cell-sub { display: block; font-size: var(--cds-font-size-caption); color: var(--cds-text-secondary); margin-top: 2px; }
+
+.epl .pickers { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); }
+.epl .pickers label { display: flex; flex-direction: column; gap: 4px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); min-width: 0; }
+.epl .pickers .wide { flex: 1 1 260px; }
+.epl .pickers select { max-width: 100%; }
+.epl details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+.epl details[open] summary { margin-bottom: var(--cds-gap-md); }
+.epl dl { margin: 0; display: flex; flex-direction: column; gap: var(--cds-gap-md); max-width: 75ch; }
+.epl dt { font-weight: var(--cds-font-weight-medium); }
+.epl dd { margin: 4px 0 0; line-height: 1.55; color: var(--color-fg); }
+.epl .err { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+.epl .hero { gap: var(--cds-gap-lg); }
+.epl .hero-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--cds-gap-sm); }
+.epl .btn { font: inherit; font-size: var(--cds-font-size-body); padding: 7px 14px; border-radius: var(--cds-radius); border: 1px solid var(--color-border-line); background: var(--color-bg); color: var(--color-fg); cursor: pointer; }
+.epl .btn:hover { border-color: var(--color-fg-muted); }
+.epl .btn:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+.epl .btn.primary { background: var(--color-fg); color: var(--color-bg); border-color: var(--color-fg); }
+.epl .teams { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--cds-gap-md); }
+.epl .team { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; min-width: 0; }
+.epl .badge { width: 64px; height: 64px; box-shadow: 0 0 0 4px var(--color-bg); border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: var(--cds-font-weight-medium); letter-spacing: 0.04em; }
+.epl .tname { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
+.epl .vs { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.epl .vs-word { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); color: var(--color-fg-muted); }
+.epl .odds { display: grid; grid-template-columns: 7em repeat(3, minmax(0, 1fr)); gap: var(--cds-gap-sm); align-items: stretch; }
+.epl .odds-h { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); text-align: center; }
+.epl .who { align-self: center; font-weight: var(--cds-font-weight-medium); }
+.epl .tile { border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: 12px 6px; text-align: center; display: flex; flex-direction: column; gap: 2px; background: var(--color-bg); min-width: 0; }
+.epl .tile.fav { border-color: var(--color-fg-muted); }
+.epl .tile.hit { border: 2px solid var(--color-ok); }
+.epl .pct { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.epl .reveal { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cds-gap-md); padding-top: var(--cds-gap-sm); border-top: 1px solid var(--color-border-line); }
+.epl .ft { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); }
+@media (max-width: 480px) {
+  .epl .odds { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .epl .odds .who { grid-column: 1 / -1; }
+  .epl .odds .corner { display: none; }
+  .epl .badge { width: 44px; height: 44px; }
+}
+.epl .hero-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--cds-gap-lg); align-items: start; }
+.epl .hero-grid > * { min-width: 0; }
+.epl .versus { display: flex; flex-direction: column; gap: var(--cds-gap-lg); min-height: 240px; max-width: 760px; width: 100%; margin: 0 auto; }
+.epl .probbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; }
+.epl .probbar > div { height: 100%; }
+.epl .radar-box { display: flex; flex-direction: column; gap: var(--cds-gap-sm); padding-top: var(--cds-gap-md); border-top: 1px solid var(--color-border-line); }
+.epl .radar { position: relative; min-height: 300px; display: flex; flex-direction: column; align-items: center; gap: var(--cds-gap-sm); }
+.epl .radar svg { display: block; max-width: 100%; overflow: visible; }
+.epl .radar .ax-label { font-size: var(--cds-font-size-caption); fill: var(--cds-text-secondary); }
+.epl .radar .ring { fill: none; stroke: var(--cds-chart-grid); }
+.epl .radar .spoke { stroke: var(--cds-chart-grid); }
+.epl .stat-table { width: 100%; }
+.epl .stat-table td, .epl .stat-table th { padding: 4px 8px; }
+.epl .stat-table td.up { font-weight: var(--cds-font-weight-medium); }
+.epl .fold { border-top: 1px solid var(--color-border-line); padding-top: var(--cds-gap-md); display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+.epl .fold > summary { list-style-position: outside; }
+.epl .stat { display: flex; align-items: baseline; gap: var(--cds-gap-md); flex-wrap: wrap; }
+.epl .stat-label { font-size: var(--cds-font-size-caption); text-transform: uppercase; letter-spacing: 0.07em; color: var(--color-fg-muted); }
+.epl .stat-value { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; min-width: 3em; }
+.epl .score-note { margin: 0; padding: var(--cds-pad-md); border-radius: var(--cds-radius); background: var(--color-bg); border: 1px solid var(--color-border-line); line-height: 1.55; max-width: none; }
+.epl .reveal-body { display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+.epl .model-note { display: flex; flex-direction: column; gap: var(--cds-gap-sm); padding-top: var(--cds-gap-md); border-top: 1px solid var(--color-border-line); }
+.epl .ci-plot { position: relative; display: flex; flex-direction: column; gap: var(--cds-gap-sm); min-height: 260px; }
+.epl .ci-row { display: grid; grid-template-columns: minmax(0, 13em) 1fr; align-items: center; gap: var(--cds-gap-sm); }
+.epl .ci-track { position: relative; height: 26px; }
+.epl .ci-bar { position: absolute; height: 2px; transform: translateY(-50%); }
+.epl .ci-dot { position: absolute; width: 10px; height: 10px; border-radius: 50%; border: 2px solid; transform: translate(-50%, -50%); box-sizing: border-box; }
+.epl .questions { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--cds-gap-md); }
+.epl .q-card { display: flex; flex-direction: column; gap: var(--cds-gap-sm); padding: var(--cds-pad-lg); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background: var(--color-panel); color: var(--color-fg); text-decoration: none; min-width: 0; }
+.epl .q-card:hover { border-color: var(--color-fg-muted); }
+.epl .q-card:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+.epl .q-num { font-size: var(--cds-font-size-caption); text-transform: uppercase; letter-spacing: 0.07em; color: var(--color-fg-muted); }
+.epl .q-text { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); line-height: 1.2; text-wrap: balance; }
+@media (max-width: 480px) {
+  .epl .ci-row { grid-template-columns: 1fr; }
+  .epl .bar-line { grid-template-columns: 5.5em 1fr 3.8em; }
+}
+</style>
+
+<div class="epl" lang="en" data-read>
+  <header class="head" id="top">
+    <div class="eyebrow">DAML Group 8 · English Premier League</div>
+    <h1>Can Pre-Match Data Call the Result?</h1>
+  </header>
+
+  <section id="match" class="card hero">
+    <div class="hero-top">
+      <div class="eyebrow">Match centre · <span class="fig dash-skeleton" data-draw="num" data-fmt="int" data-source="q1_models" data-field="n" data-where="id=ensemble_top5_base">—</span> real matches from 2012/13–2015/16</div>
+      <button type="button" class="btn" id="random-match">Random match</button>
+    </div>
+    <div class="pickers">
+      <label for="pick-season">Season<select id="pick-season" class="dash-select" data-draw="pick-season" data-source="matches" aria-label="Season"></select></label>
+      <label for="pick-home" class="wide">Home team<select id="pick-home" class="dash-select" data-draw="pick-home" data-source="matches" aria-label="Home team"></select></label>
+      <label for="pick-away" class="wide">Away team<select id="pick-away" class="dash-select" data-draw="pick-away" data-source="matches" aria-label="Away team"></select></label>
+    </div>
+    <div class="versus dash-skeleton" data-draw="match-hero" data-source="matches"></div>
+    <p class="score-note"><b>How we score:</b> We score each forecast by the probability it assigned to the outcome that actually happened. Over many matches this becomes <b>log loss</b>, the average of −ln(that probability), so lower is better. Guessing one third for every outcome gives 1.099.</p>
+    <details class="fold" id="match-fold">
+      <summary>Show the result, the bookmakers' forecast and team form</summary>
+      <p class="cap">Bookmakers' odds also reflect injuries, team news and line-ups, which our data does not have, so they are the benchmark we compare against. Across all test matches our model's log loss is <span class="fig dash-skeleton" data-draw="num" data-fmt="ll" data-source="q1_models" data-field="log_loss" data-where="id=ensemble_top5_base">—</span> and the bookmakers' is <span class="fig dash-skeleton" data-draw="num" data-fmt="ll" data-source="q1_models" data-field="log_loss" data-where="id=market_base">—</span>.</p>
+      <div class="reveal-body" data-draw="match-reveal" data-source="matches"></div>
+      <div class="radar-box" id="match-radar">
+        <h3>The two teams before kick-off</h3>
+        <div class="radar dash-skeleton" data-draw="match-radar" data-source="team_form matches"></div>
+        <p class="cap">Each axis shows where the team ranks among all Premier League teams in 2009/10–2015/16 (percentile). Farther out is stronger.</p>
+      </div>
+      <div class="model-note" id="match-model">
+        <h3>How this forecast was made</h3>
+        <p>Model: <b class="dash-skeleton" data-draw="num" data-fmt="text" data-source="q1_models" data-field="method" data-where="id=ensemble_top5_base">—</b>, the average of the five models that did best on the validation seasons. They are neural networks, gradient boosting, random forest and logistic regression, using FIFA ratings of the starting XI and each team's goal difference and shots on target over the last 38 matches. All are trained on earlier seasons only.</p>
+        <p class="cap">We use this one model for every match. Question 2 shows which matches it struggles with, and Question 3 how it compares with the bookmakers.</p>
+      </div>
+    </details>
+    <p class="cap">Every forecast uses only what was known before kick-off. The bookmakers' implied odds are 1 ÷ their probability, with their margin removed.</p>
+  </section>
+
+  <p>Using only data that is public before kick-off, our final model reaches a log loss of <span class="fig dash-skeleton" data-draw="num" data-fmt="ll" data-source="q1_models" data-field="log_loss" data-where="id=ensemble_top5_base">—</span>, against <span class="fig dash-skeleton" data-draw="num" data-fmt="ll" data-source="q1_models" data-field="log_loss" data-where="id=frequency_base">—</span> for past outcome shares and <span class="fig dash-skeleton" data-draw="num" data-fmt="ll" data-source="q1_models" data-field="log_loss" data-where="id=market_base">—</span> for the bookmakers. Close matches stay close to a coin toss for everyone. The bookmakers pull ahead only after the first ten rounds of each season, possibly because they react to injuries and team news.</p>
+
+  <section class="questions" id="questions-list" aria-label="Research questions">
+    <a class="q-card" href="#q1">
+      <span class="q-num">Question 1</span>
+      <span class="q-text">How well can pre-match data predict results?</span>
+      <span class="cap">Seven models, from logistic regression to a deeper neural network, and ensembles.</span>
+    </a>
+    <a class="q-card" href="#q2">
+      <span class="q-num">Question 2</span>
+      <span class="q-text">Do close and lopsided matches need their own models?</span>
+      <span class="cap">Clustering on the strength gap, then group models against one global model.</span>
+    </a>
+    <a class="q-card" href="#q3">
+      <span class="q-num">Question 3</span>
+      <span class="q-text">Where and why do we fall short of the bookmakers?</span>
+      <span class="cap">Gap by trait, stacking, disagreements, SHAP and draws.</span>
+    </a>
+  </section>
+
+  <div class="pitch" id="pitch">
+    <div class="card">
+      <div class="eyebrow">Data</div>
+      <p>3,040 Premier League matches from the Kaggle European Soccer Database: results, line-ups, FIFA player ratings and match stats. Bookmaker odds are only for comparison, never a model input.</p>
+    </div>
+    <div class="card">
+      <div class="eyebrow">Approach</div>
+      <p>Seven models, from logistic regression to a deeper neural network, plus ensembles. Train on past seasons, test on later ones: <span class="fig dash-skeleton" data-draw="num" data-fmt="int" data-source="q1_models" data-field="n" data-where="id=ensemble_top5_base">—</span> test matches.</p>
+    </div>
+    <div class="card">
+      <div class="eyebrow">Key result</div>
+      <p>Averaging the five best models closes <span class="fig dash-skeleton" data-draw="num" data-fmt="pct" data-source="q1_models" data-field="gap_closed" data-where="id=ensemble_top5_base">—</span> of the log-loss gap between past outcome shares and the bookmakers. The strength gap decides how predictable a match is.</p>
+    </div>
+  </div>
+
+
+  <section id="q1">
+    <div class="eyebrow">Question 1</div>
+    <h2>How well can pre-match data predict results?</h2>
+    <div class="card" id="q1-ladder">
+      <h3>From past outcome shares to the bookmakers, in log loss</h3>
+      <div class="bars dash-skeleton" data-draw="q1-ladder" data-source="q1_models" role="img" aria-label="Log loss of past outcome shares, the goal-difference-only model, the top-5 ensemble and the betting market"></div>
+      <p class="cap">Numbers are log loss on the 1,520 test matches (lower is better); bars show how far each one is below the baseline. A logistic regression on one variable, the goal-difference gap over the last 38 matches, reaches <span class="fig dash-skeleton" data-draw="num" data-fmt="ll" data-source="q1_models" data-field="log_loss" data-where="id=strength_baseline_base">—</span>, already close to the ensemble's <span class="fig dash-skeleton" data-draw="num" data-fmt="ll" data-source="q1_models" data-field="log_loss" data-where="id=ensemble_top5_base">—</span>. The ensemble closes <span class="fig dash-skeleton" data-draw="num" data-fmt="pct" data-source="q1_models" data-field="gap_closed" data-where="id=ensemble_top5_base">—</span> of the log-loss gap between the baseline and the market.</p>
+    </div>
+    <p class="muted">Below, "way to market" is that same scale: 0% is the past-outcome baseline and 100% is the betting market.</p>
+    <div class="two">
+      <div class="card" id="q1-step-model">
+        <div class="eyebrow">Step 1 · Model</div>
+        <h3>Which model? Same features (team performance), seven models</h3>
+        <div class="bars dash-skeleton" data-draw="q1-models" data-source="q1_models" role="img" aria-label="Way to market for seven models using team-performance features"></div>
+        <p class="cap">All models except the single decision tree land close together, and they were nearly tied on the validation seasons too.</p>
+      </div>
+      <div class="card" id="q1-step-features">
+        <div class="eyebrow">Step 2 · Features</div>
+        <h3>Which features? Neural network, four feature sets</h3>
+        <div class="bars dash-skeleton" data-draw="q1-features" data-source="q1_models" role="img" aria-label="Way to market for the neural network with each feature set"></div>
+        <p class="cap">Team performance (goal difference and shots on target over the last 38 matches) is what moves the needle. Player ratings and recent form add little on top.</p>
+      </div>
+    </div>
+    <div class="card" id="q1-ensemble">
+      <div class="eyebrow">Step 3 · Ensemble</div>
+      <h3>Average the best models instead of picking one</h3>
+      <div class="two">
+        <div class="bars dash-skeleton" data-draw="q1-ens-bars" data-source="q1_models" role="img" aria-label="Way to market for the best single model, the top-3 ensemble, the top-5 ensemble and the market"></div>
+        <div class="tbl">
+          <table data-source="q1_ensemble" data-row-key="id">
+            <thead><tr><th data-field="method">Ensemble</th><th class="n" data-field="change_vs_best_single">vs best single</th><th class="n" data-field="ci_lo">95% low</th><th class="n" data-field="ci_hi">95% high</th><th data-field="verdict">Verdict</th></tr></thead>
+            <tbody data-draw="q1-ens-table"></tbody>
+          </table>
+        </div>
+      </div>
+      <p class="cap">Change in log loss against the best single model on validation; negative is better. Members are picked on validation seasons before each test season. The top-5 ensemble is our final model, used in the match centre and in Questions 2 and 3.</p>
+    </div>
+    <div class="card">
+      <h3>What each feature layer adds, for every model</h3>
+      <div class="tbl dash-skeleton" data-draw="q1-layers" data-source="q1_layers" style="min-height: 240px"></div>
+      <p class="cap">Change in log loss on the test matches, with a 95% bootstrap interval. "Helps" means the whole interval is below zero.</p>
+    </div>
+    <details>
+      <summary>All models and feature sets</summary>
+      <div class="tbl">
+        <table data-source="q1_models" data-row-key="id">
+          <thead><tr><th data-field="method">Method</th><th data-field="features">Features</th><th class="n" data-field="log_loss">Log loss</th><th class="n" data-field="gap_closed">Way to market</th><th class="n" data-field="accuracy">Accuracy</th></tr></thead>
+          <tbody data-draw="q1-all"></tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <section id="q2">
+    <div class="eyebrow">Question 2</div>
+    <h2>Do close and lopsided matches need their own models?</h2>
+    <p class="muted">Question 1 found that the goal difference gap over the last 38 matches is the most useful single feature. We cluster matches on the size of that gap (a Gaussian mixture fit on training seasons only) into three groups, split at about <span class="fig dash-skeleton" data-draw="num" data-fmt="dec2" data-source="q2_cuts" data-field="cut_1" data-row="0">—</span> and <span class="fig dash-skeleton" data-draw="num" data-fmt="dec2" data-source="q2_cuts" data-field="cut_2" data-row="0">—</span> goals per match.</p>
+    <div class="card" id="q2-groups">
+      <h3>How predictable is each group?</h3>
+      <div class="legend"><span><i class="sw" data-sw="1"></i>Betting market</span><span><i class="sw" data-sw="0"></i>Our model</span></div>
+      <div class="bars dash-skeleton" data-draw="q2-groups" data-source="q2_groups" role="img" aria-label="Improvement of the market and our model over each group's past outcome shares"></div>
+      <p class="cap">Bars show how much each forecast improves on the group's own past outcome shares. In even matches even the bookmakers improve by only <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_groups" data-field="skill_market" data-where="segment=even">—</span>. In lopsided matches they improve by <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_groups" data-field="skill_market" data-where="segment=lopsided">—</span>, and our model is almost as good (<span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_groups" data-field="skill_model" data-where="segment=lopsided">—</span>).</p>
+    </div>
+    <div class="two">
+      <div class="card" id="q2-regimes">
+        <h3>Do group models help our final model?</h3>
+        <div class="ci-plot dash-skeleton" style="min-height: 0" data-draw="q2-regimes" data-source="q2_regimes" role="img" aria-label="Change in log loss from using group models, against one global model, with 95% intervals"></div>
+        <p class="cap">Change in log loss on all test matches against one global model trained on every match, with 95% intervals. Right of zero is worse; filled means significant. Every way of using group models is worse, for example <span class="fig dash-skeleton" data-draw="num" data-fmt="signed" data-source="q2_regimes" data-field="diff" data-where="id=soft_all">—</span> for group models weighted by membership.</p>
+      </div>
+      <div class="card" id="q2-regime-table">
+        <h3>Log loss by group</h3>
+        <div class="tbl">
+          <table data-source="q2_regimes" data-row-key="regime">
+            <thead><tr><th data-field="way">Way of predicting</th><th class="n">All</th><th class="n">Even</th><th class="n">Middle</th><th class="n">Lopsided</th></tr></thead>
+            <tbody data-draw="q2-regime-table"></tbody>
+          </table>
+        </div>
+        <p class="cap">Lower is better; the best in each column is in bold. Group models lose most in the lopsided group, which has the fewest training matches. The groups are cut points on one continuous variable rather than natural clusters, so one global model that uses the gap as a feature works best.</p>
+      </div>
+    </div>
+    <p class="muted">Finer detail: five bins of the strength gap of roughly equal size, and a regression that holds other traits fixed. Bins of similar size keep enough matches in each bin for a fair comparison; the three groups above are the ones used for modelling.</p>
+    <div class="two">
+      <div class="card" id="q2-gap">
+        <h3>The closer the two teams, the harder the match</h3>
+        <div class="bars dash-skeleton" data-draw="q2-quint" data-source="q2_quintiles" role="img" aria-label="Our model's improvement over each strength gap bin's usual outcome shares"></div>
+        <p class="cap">Matches split into five bins of roughly equal size by the strength gap (cut points from earlier seasons). In the closest bin our model improves on the usual outcome shares by <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_model" data-where="group=Gap Q1">—</span>, in the widest by <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_model" data-where="group=Gap Q5">—</span>. In the closest 40% of matches even the bookmakers improve by less than 1% (<span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_market" data-where="group=Gap Q1">—</span> and <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_market" data-where="group=Gap Q2">—</span>).</p>
+      </div>
+      <div class="card" id="q2-regression">
+        <h3>What makes a match hard? All traits together</h3>
+        <div class="legend"><span><i class="sw" data-sw="1"></i>Betting market</span><span><i class="sw" data-sw="0"></i>Our model</span><span>Filled = significant</span></div>
+        <div class="ci-plot dash-skeleton" data-draw="q2-reg" data-source="q2_regression" role="img" aria-label="Regression effects of eight pre-match traits on match difficulty, with 95% intervals"></div>
+        <p class="cap">Left of zero means the trait makes a match easier to predict. With the other traits held fixed, the strength gap is still the clearest factor for both. These measured traits explain only a small share of match-to-match variation (R² <span class="fig dash-skeleton" data-draw="num" data-fmt="pct" data-source="q2_regression" data-field="r2" data-where="id=market_abs_gd38_diff">—</span> for the market). Difficulty is how much a forecast's log loss differs from simply using past outcome shares.</p>
+      </div>
+    </div>
+    <details>
+      <summary>Other traits, one at a time</summary>
+      <div class="card" id="q2-traits">
+        <div class="tbl">
+          <table data-source="q2_traits" data-row-key="group">
+            <thead><tr><th data-field="group">Matches</th><th class="n" data-field="matches">Count</th><th class="n" data-field="draw">Draws</th><th class="n" data-field="skill_market">Market skill</th><th class="n" data-field="skill_model">Model skill</th></tr></thead>
+            <tbody data-draw="q2-traits"></tbody>
+          </table>
+        </div>
+        <p class="cap">Skill = improvement over that group's usual outcome shares. Season stage and promoted clubs make no clear difference once the strength gap is accounted for.</p>
+      </div>
+    </details>
+  </section>
+
+  <section id="q3">
+    <div class="eyebrow">Question 3</div>
+    <h2>Where and why do we fall short of the bookmakers?</h2>
+    <p class="muted">Our model is the top-5 ensemble. The market is the average of six bookmakers' odds with their margin removed.</p>
+    <div class="two">
+      <div class="card" id="q3-gap">
+        <h3>1 · Where is the gap?</h3>
+        <div class="tbl">
+          <table data-source="q3_gap" data-row-key="id">
+            <thead><tr><th data-field="group">Matches</th><th class="n" data-field="matches">Count</th><th class="n" data-field="gap">Gap</th><th class="n" data-field="ci_lo">95% low</th><th class="n" data-field="ci_hi">95% high</th><th data-field="verdict">Verdict</th></tr></thead>
+            <tbody data-draw="q3-gap"></tbody>
+          </table>
+        </div>
+        <p class="cap">Gap = our log loss minus the market's; positive means the market is better. In rounds 1–10 there is no clear difference; from round 11 the market is clearly better. Injuries, late team news and line-up changes are possible reasons, but our data cannot test them.</p>
+      </div>
+      <div class="card" id="q3-stack">
+        <h3>2 · Does our model know anything the market doesn't?</h3>
+        <p>Combining our probabilities with the market's (stacking, fitted on earlier seasons only) changes log loss by <span class="fig dash-skeleton" data-draw="num" data-fmt="signed" data-source="q3_stack" data-field="value" data-where="id=pool_vs_market">—</span> against the market alone, which is no improvement. The weight on our model is <span class="fig dash-skeleton" data-draw="num" data-fmt="dec2" data-source="q3_stack" data-field="value" data-where="id=weight_model">—</span>, and its interval includes zero.</p>
+        <div class="tbl">
+          <table data-source="q3_stack" data-row-key="id">
+            <thead><tr><th data-field="item">Measure</th><th class="n" data-field="value">Value</th><th class="n" data-field="ci_lo">95% low</th><th class="n" data-field="ci_hi">95% high</th></tr></thead>
+            <tbody data-draw="q3-stack"></tbody>
+          </table>
+        </div>
+        <p class="cap">So the information in our model is already in the odds.</p>
+      </div>
+    </div>
+    <div class="two">
+      <div class="card" id="q3-disagree">
+        <h3>3 · When they disagree, who is right?</h3>
+        <div class="tbl">
+          <table data-source="q3_disagree" data-row-key="id">
+            <thead><tr><th data-field="bin">Home win: model vs market</th><th class="n" data-field="model_prob">Our model</th><th class="n" data-field="market_prob">Market</th><th class="n" data-field="actual">Actual</th><th data-field="closer">Closer</th></tr></thead>
+            <tbody data-draw="q3-disagree"></tbody>
+          </table>
+        </div>
+        <p class="cap">Matches split into five groups by how much more (or less) likely our model thinks a home win is than the market does. Where they disagree most, the market is closer.</p>
+      </div>
+      <div class="card" id="q3-shap">
+        <h3>4 · Can pre-match features explain the forecast gap?</h3>
+        <div class="stat"><span class="stat-label">Out-of-sample R²</span><span class="stat-value dash-skeleton" data-draw="num" data-fmt="dec3" data-source="q3_shap" data-field="oof_r2" data-row="0">—</span></div>
+        <p class="cap">Almost none. An XGBoost model tried to predict, before each match, how much better the market would do than our model. We can locate the gap across groups of matches (part 1), but we cannot tell in advance which single match the market will get more right.</p>
+        <div class="bars dash-skeleton" data-draw="q3-shap" data-source="q3_shap" role="img" aria-label="SHAP importance of the traits in the model of the match-by-match gap"></div>
+        <p class="cap">Traits it leaned on (SHAP); orange means a higher value favours the market. With an R² this low, read these as weak hints only.</p>
+      </div>
+    </div>
+    <div class="card" id="q3-draws">
+      <h3>5 · A blind spot we share: draws</h3>
+      <div class="tbl">
+        <table data-source="q3_draw_bias" data-row-key="who">
+          <thead><tr><th data-field="who">Forecaster</th><th class="n" data-field="draw_error_closest_20pct">Closest 20% of matches</th><th class="n" data-field="draw_error_widest_20pct">Widest 20% of matches</th><th class="n" data-field="slope">Trend with strength gap</th><th class="n" data-field="ci_lo">95% low</th><th class="n" data-field="ci_hi">95% high</th></tr></thead>
+          <tbody data-draw="q3-draws"></tbody>
+        </table>
+      </div>
+      <p class="cap">Actual draw rate minus predicted draw probability. Both under-predict draws when teams are close and over-predict them when the gap is wide; the trend is significant for both.</p>
+    </div>
+  </section>
+
+  <details id="questions" class="card">
+    <summary>Likely questions</summary>
+    <dl>
+      <div><dt>Why not use the odds as a model input?</dt><dd>The model would mostly copy the odds, and we could no longer tell what public data can do on its own. We use the market only as a yardstick.</dd></div>
+      <div><dt>Why an ensemble?</dt><dd>The top models are nearly tied, so picking one is partly luck. Averaging the five best smooths out each one's quirks, and it is significantly better than the best single model.</dd></div>
+      <div><dt>Why cluster on only one feature?</dt><dd>Question 1 picked the goal difference gap on the validation seasons in every fold. The other strength measures (shots on target, player ratings) are highly correlated with it, and grouping on three gap variables or simply in thirds gives the same picture.</dd></div>
+      <div><dt>Are the groups real clusters?</dt><dd>No. The gap has one skewed distribution, and the mixture needs several components only to fit its shape. The groups are cut points chosen by the data, which is also why separate group models do not help.</dd></div>
+      <div><dt>Why are the bookmakers better?</dt><dd>We see where, not exactly why: in the first ten rounds there is no clear difference, and from round 11 they are clearly better. A likely reason is that they react to injuries, team news and line-ups during the season, which our data does not have.</dd></div>
+      <div><dt>What data is missing?</dt><dd>Injuries, line-up news and rotation. Home advantage also fell over these seasons, so models trained on older seasons overrate home wins.</dd></div>
+      <div><dt>What would you do with more time?</dt><dd>Fix the draw bias we share with the bookmakers, add team news, and weight recent seasons more.</dd></div>
+    </dl>
+  </details>
+</div>
+
+<script>
+(() => {
+window.EPL = (() => {
+  const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + d3.format('.4f')(Math.abs(v));
+  const f = {
+    pct: d3.format('.0%'),
+    pct1: (v) => (v < 0 ? '−' : '') + d3.format('.1%')(Math.abs(v)),
+    ll: d3.format('.4f'),
+    int: d3.format(','),
+    dec2: d3.format('.2f'),
+    dec3: d3.format('.3f'),
+    pts: (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + d3.format('.1f')(Math.abs(v * 100)) + ' pts',
+    text: (v) => String(v),
+    lower: (v) => String(v).toLowerCase(),
+    signed,
+  };
+  const find = (rows, where) => {
+    const [k, v] = where.split('=');
+    const val = decodeURIComponent(v);
+    return rows.find((r) => String(r[k]) === val);
+  };
+  // Call at the top of a drawing. Returns the rows when ready, else draws the state and returns null.
+  const ready = (el, id, msg) => {
+    const g = dash.data(id);
+    if (g.status === 'ok') { el.classList.remove('dash-skeleton'); return g.data; }
+    if (g.status === 'loading') { el.classList.add('dash-skeleton'); el.replaceChildren(); return null; }
+    el.classList.remove('dash-skeleton');
+    const p = document.createElement('p');
+    p.className = 'err';
+    p.textContent = g.status === 'error' ? (msg || 'This part did not load.') : '';
+    el.replaceChildren(p);
+    return null;
+  };
+  const tip = (box) => {
+    const t = document.createElement('div');
+    t.className = 'tip';
+    t.hidden = true;
+    box.appendChild(t);
+    return {
+      show(ev, text) {
+        t.textContent = text;
+        t.hidden = false;
+        const r = box.getBoundingClientRect();
+        let x = ev.clientX - r.left + 12;
+        const y = ev.clientY - r.top + 14;
+        if (x + t.offsetWidth > r.width) x = Math.max(0, r.width - t.offsetWidth);
+        t.style.left = x + 'px';
+        t.style.top = y + 'px';
+      },
+      hide() { t.hidden = true; },
+    };
+  };
+  // groups: [{name, on?, bars: [{label?, value, color, dim?, tip, mark?}]}]
+  const bars = (el, groups, lo, hi, fmt) => {
+    const root = d3.select(el);
+    root.selectAll('*').remove();
+    const tp = tip(el);
+    const x = (v) => ((v - lo) / (hi - lo)) * 100;
+    for (const grp of groups) {
+      const g = root.append('div').attr('class', 'bar-group');
+      g.append('div').attr('class', 'bar-name' + (grp.on ? ' on' : '')).text(grp.name);
+      for (const b of grp.bars) {
+        const line = g.append('div').attr('class', 'bar-line' + (b.label ? '' : ' solo'));
+        if (b.label) line.append('span').attr('class', 'bar-sub').text(b.label);
+        const tr = line.append('div').attr('class', 'track');
+        tr.append('div').attr('class', 'fill' + (b.dim ? ' dim' : ''))
+          .style('left', x(Math.min(0, b.value)) + '%')
+          .style('width', Math.abs(x(b.value) - x(0)) + '%')
+          .style('background', b.color);
+        if (lo < 0) tr.append('div').attr('class', 'zero').style('left', x(0) + '%');
+        line.append('span').attr('class', 'val').text(b.text ?? fmt(b.value));
+        line.on('mousemove', (ev) => tp.show(ev, b.tip)).on('mouseleave', () => tp.hide());
+      }
+    }
+  };
+  return { f, find, ready, tip, bars };
+})();
+window.EPLpick = { season: '2015/16', home: 'Arsenal', away: 'Manchester United', revealed: false };
+
+document.querySelectorAll('.epl [data-sw]').forEach((s) => { s.style.background = dash.colors[+s.dataset.sw]; });
+
+// Any single figure in a sentence: data-source, data-field, data-where or data-row, data-fmt
+dash.draw('num', (el) => {
+  const g = dash.data(el.dataset.source);
+  if (g.status !== 'ok') {
+    el.textContent = '—';
+    if (g.status === 'loading') el.classList.add('dash-skeleton'); else el.classList.remove('dash-skeleton');
+    return;
+  }
+  el.classList.remove('dash-skeleton');
+  const row = el.dataset.where ? EPL.find(g.data, el.dataset.where) : g.data[+(el.dataset.row || 0)];
+  const v = row ? row[el.dataset.field] : null;
+  el.textContent = v == null ? '—' : EPL.f[el.dataset.fmt || 'll'](v);
+});
+})();
+</script>
+
+<script>
+(() => {
+// Interval plot: rows of [{name, series: [{value, lo, hi, color, sig, tip}]}]
+EPL.ci = (el, rows, fmt) => {
+  const root = d3.select(el);
+  root.selectAll('*').remove();
+  const tp = EPL.tip(el);
+  const all = rows.flatMap((r) => r.series.flatMap((s) => [s.lo, s.hi]));
+  const lo = Math.min(0, d3.min(all));
+  const hi = Math.max(0, d3.max(all));
+  const pad = (hi - lo) * 0.05;
+  const x = (v) => ((v - (lo - pad)) / (hi - lo + 2 * pad)) * 100;
+  for (const r of rows) {
+    const g = root.append('div').attr('class', 'ci-row');
+    g.append('div').attr('class', 'bar-name').text(r.name);
+    const tr = g.append('div').attr('class', 'ci-track');
+    tr.append('div').attr('class', 'zero').style('left', x(0) + '%');
+    r.series.forEach((s, i) => {
+      const top = (r.series.length === 1 ? 50 : 30 + i * 40) + '%';
+      tr.append('div').attr('class', 'ci-bar').style('left', x(s.lo) + '%').style('width', (x(s.hi) - x(s.lo)) + '%')
+        .style('top', top).style('background', s.color);
+      tr.append('div').attr('class', 'ci-dot').style('left', x(s.value) + '%').style('top', top)
+        .style('border-color', s.color).style('background', s.sig ? s.color : 'var(--color-panel)')
+        .on('mousemove', (ev) => tp.show(ev, s.tip)).on('mouseleave', () => tp.hide());
+    });
+  }
+};
+window.chip = (text, kind) => { const c = document.createElement('span'); c.className = 'chip ' + kind; c.textContent = text; return c; };
+window.verdictKind = (v) => (/better|helps/i.test(v) && !/market better/i.test(v) ? 'good' : /worse|hurts|market better/i.test(v) ? 'bad' : 'flat');
+window.fillTable = (tb, id, cols, sort) => {
+  const g = dash.data(id);
+  tb.replaceChildren();
+  if (g.status !== 'ok') return;
+  (sort ? [...g.data].sort(sort) : g.data).forEach((r) => {
+    const tr = tb.insertRow();
+    cols.forEach(([k, fmt, cls]) => {
+      const td = tr.insertCell();
+      if (cls) td.className = cls;
+      if (fmt === 'chip') td.append(chip(r[k], verdictKind(String(r[k]))));
+      else td.textContent = r[k] == null ? '—' : fmt ? fmt(r[k], r) : r[k];
+    });
+    const key = r.id ?? r.who;
+    if (key != null) tr.dataset.key = key;
+  });
+};
+
+
+// Q1 headline: log loss from the baseline to the market
+const Q1_LADDER = [['frequency_base', 'Past outcome shares (baseline)'],
+  ['strength_baseline_base', 'Goal-difference gap only (one-variable logistic regression)'],
+  ['ensemble_top5_base', 'Ensemble of top 5 models (final model)'], ['market_base', 'Betting market']];
+dash.draw('q1-ladder', (el) => {
+  const rows = EPL.ready(el, 'q1_models', 'The model results did not load.');
+  if (!rows) return;
+  const base = rows.find((r) => r.id === 'frequency_base');
+  const items = Q1_LADDER.map(([id, label]) => [rows.find((r) => r.id === id), label]).filter(([r]) => r);
+  const hi = d3.max(items, ([r]) => base.log_loss - r.log_loss);
+  EPL.bars(el, items.map(([r, label]) => ({
+    name: label,
+    on: r.id === 'ensemble_top5_base',
+    bars: [{ value: base.log_loss - r.log_loss, text: EPL.f.ll(r.log_loss),
+      color: r.id === 'market_base' ? 'var(--cds-chart-muted)' : dash.colors[0], dim: r.id !== 'ensemble_top5_base' && r.id !== 'market_base',
+      tip: `${label}: log loss ${EPL.f.ll(r.log_loss)}, ${EPL.f.ll(base.log_loss - r.log_loss)} below the baseline` }],
+  })), 0, hi, EPL.f.ll);
+});
+
+// Q1 step 1: seven models on the same features (team only)
+const Q1_MODELS = ['logit_T', 'random_forest_T', 'lightgbm_T', 'xgboost_T', 'mlp_T', 'deep_mlp_T', 'cart_T'];
+// Q1 step 2: feature sets for the neural network, plus the one-variable reference
+const Q1_FEATS = [['mlp_F1', 'Ratings only'], ['mlp_F2', 'Ratings + team'], ['mlp_F3', 'Ratings + team + form'],
+  ['mlp_T', 'Team only'], ['strength_baseline_base', 'Goal-difference gap only (logistic regression)']];
+// Q1 step 3: from one model to an ensemble
+const Q1_ENS = [['best_single_base', 'Best single model on validation (neural network, ratings + team)'],
+  ['ensemble_top3_base', 'Ensemble of top 3 models'], ['ensemble_top5_base', 'Ensemble of top 5 models · final model'],
+  ['market_base', 'Betting market (reference)']];
+const q1Bars = (el, rows, items, best) => EPL.bars(el, items.map(([id, label]) => {
+  const r = rows.find((x) => x.id === id);
+  return r && {
+    name: label,
+    on: id === best,
+    bars: [{ value: r.gap_closed, color: id === 'market_base' ? 'var(--cds-chart-muted)' : dash.colors[0], dim: id !== best,
+      tip: `${label}: log loss ${EPL.f.ll(r.log_loss)}, accuracy ${EPL.f.pct1(r.accuracy)}` }],
+  };
+}).filter(Boolean), 0, 1, EPL.f.pct);
+dash.draw('q1-models', (el) => {
+  const rows = EPL.ready(el, 'q1_models', 'The model results did not load.');
+  if (!rows) return;
+  const items = Q1_MODELS.map((id) => [id, rows.find((r) => r.id === id)])
+    .filter(([, r]) => r).sort((a, b) => b[1].gap_closed - a[1].gap_closed).map(([id, r]) => [id, r.method]);
+  q1Bars(el, rows, items, items[0] && items[0][0]);
+});
+dash.draw('q1-features', (el) => {
+  const rows = EPL.ready(el, 'q1_models', 'The model results did not load.');
+  if (!rows) return;
+  const best = Q1_FEATS.map(([id]) => rows.find((r) => r.id === id)).filter(Boolean)
+    .sort((a, b) => b.gap_closed - a.gap_closed)[0];
+  q1Bars(el, rows, Q1_FEATS, best && best.id);
+});
+dash.draw('q1-ens-bars', (el) => {
+  const rows = EPL.ready(el, 'q1_models', 'The model results did not load.');
+  if (!rows) return;
+  q1Bars(el, rows, Q1_ENS, 'ensemble_top5_base');
+});
+dash.draw('q1-ens-table', (tb) => fillTable(tb, 'q1_ensemble', [
+  ['method'], ['change_vs_best_single', EPL.f.signed, 'n'], ['ci_lo', EPL.f.signed, 'n'], ['ci_hi', EPL.f.signed, 'n'], ['verdict', 'chip'],
+]));
+
+// Q1: what each feature layer adds, model x step
+const STEPS = ['Add team performance to ratings', 'Add form and context', 'Add ratings to team performance'];
+dash.draw('q1-layers', (el) => {
+  const rows = EPL.ready(el, 'q1_layers', 'The feature-layer results did not load.');
+  if (!rows) return;
+  const models = [...new Set(rows.map((r) => r.method))];
+  const table = document.createElement('table');
+  const head = table.createTHead().insertRow();
+  ['Model', ...STEPS].forEach((t) => { const th = document.createElement('th'); th.textContent = t; th.style.whiteSpace = 'normal'; head.appendChild(th); });
+  const body = table.createTBody();
+  for (const m of models) {
+    const tr = body.insertRow();
+    tr.insertCell().textContent = m;
+    for (const s of STEPS) {
+      const r = rows.find((x) => x.method === m && x.step === s);
+      const td = tr.insertCell();
+      if (!r) continue;
+      const c = chip(r.verdict, r.verdict === 'Helps' ? 'good' : r.verdict === 'Hurts' ? 'bad' : 'flat');
+      c.dataset.source = 'q1_layers'; c.dataset.field = 'verdict'; c.dataset.where = 'id=' + encodeURIComponent(r.id);
+      const sub = document.createElement('span');
+      sub.className = 'cell-sub';
+      const ch = document.createElement('span');
+      ch.textContent = EPL.f.signed(r.change);
+      ch.dataset.source = 'q1_layers'; ch.dataset.field = 'change'; ch.dataset.where = 'id=' + encodeURIComponent(r.id);
+      sub.append(ch);
+      td.append(c, sub);
+    }
+  }
+  el.replaceChildren(table);
+});
+
+// Q1: full table
+dash.draw('q1-all', (tb) => fillTable(tb, 'q1_models', [
+  ['method'], ['features'], ['log_loss', EPL.f.ll, 'n'], ['gap_closed', EPL.f.pct, 'n'], ['accuracy', EPL.f.pct1, 'n'],
+], (a, b) => a.log_loss - b.log_loss));
+})();
+</script>
+
+<script>
+(() => {
+// Q2: market and model skill in the three groups
+dash.draw('q2-groups', (el) => {
+  const rows = EPL.ready(el, 'q2_groups', 'The group results did not load.');
+  if (!rows) return;
+  const g = rows.filter((r) => r.segment !== 'all');
+  const vals = g.flatMap((r) => [r.skill_market, r.skill_model]);
+  const ci = (lo, hi) => `95% CI ${EPL.f.pct1(lo)} to ${EPL.f.pct1(hi)}`;
+  EPL.bars(el, g.map((r) => ({
+    name: `${r.label} (${EPL.f.int(r.n)} test matches, ${EPL.f.pct(r.draw_rate)} draws)`,
+    bars: [
+      { label: 'Market', value: r.skill_market, color: dash.colors[1],
+        tip: `Betting market: ${EPL.f.pct1(r.skill_market)} better than the group's past outcome shares (${ci(r.skill_market_lo, r.skill_market_hi)})` },
+      { label: 'Our model', value: r.skill_model, color: dash.colors[0],
+        tip: `Our model: ${EPL.f.pct1(r.skill_model)} better than the group's past outcome shares (${ci(r.skill_model_lo, r.skill_model_hi)})` },
+    ],
+  })), Math.min(0, d3.min(vals)), Math.max(0, d3.max(vals)), EPL.f.pct1);
+});
+
+// Q2: the final model with group models, against one global model
+const WAYS = ['global', 'hard', 'soft', 'blend', 'tuned'];
+const SEGS = ['all', 'even', 'middle', 'lopsided'];
+dash.draw('q2-regimes', (el) => {
+  const rows = EPL.ready(el, 'q2_regimes', 'The group model results did not load.');
+  if (!rows) return;
+  EPL.ci(el, WAYS.slice(1).map((w) => rows.find((r) => r.regime === w && r.segment === 'all')).filter(Boolean).map((r) => ({
+    name: r.way,
+    series: [{ value: r.diff, lo: r.ci_lo, hi: r.ci_hi, color: dash.colors[0], sig: r.verdict !== 'No clear change',
+      tip: `${r.way}: log loss ${EPL.f.ll(r.log_loss)}, ${EPL.f.signed(r.diff)} against one global model (95% CI ${EPL.f.signed(r.ci_lo)} to ${EPL.f.signed(r.ci_hi)})` }],
+  })));
+});
+dash.draw('q2-regime-table', (tb) => {
+  const g = dash.data('q2_regimes');
+  tb.replaceChildren();
+  if (g.status !== 'ok') return;
+  const best = Object.fromEntries(SEGS.map((s) => [s, d3.min(g.data.filter((r) => r.segment === s), (r) => r.log_loss)]));
+  WAYS.forEach((w) => {
+    const rs = g.data.filter((r) => r.regime === w);
+    if (!rs.length) return;
+    const tr = tb.insertRow();
+    tr.dataset.key = w;
+    tr.insertCell().textContent = rs[0].way;
+    SEGS.forEach((s) => {
+      const r = rs.find((x) => x.segment === s);
+      const td = tr.insertCell();
+      td.className = 'n' + (r && r.log_loss === best[s] ? ' best' : '');
+      td.textContent = r ? EPL.f.ll(r.log_loss) : '—';
+    });
+  });
+});
+
+// Q2: our model's skill by strength gap bin (quintiles)
+dash.draw('q2-quint', (el) => {
+  const rows = EPL.ready(el, 'q2_quintiles', 'The strength-gap results did not load.');
+  if (!rows) return;
+  const vals = rows.map((r) => r.skill_model);
+  EPL.bars(el, rows.map((r) => ({
+    name: `${r.label} (${EPL.f.int(r.matches)} matches, ${EPL.f.pct(r.draw)} draws)`,
+    bars: [{ value: r.skill_model, color: dash.colors[0],
+      tip: `Our model: ${EPL.f.pct1(r.skill_model)} better than the group's usual outcome shares (95% CI ${EPL.f.pct1(r.skill_model_lo)} to ${EPL.f.pct1(r.skill_model_hi)})` }],
+  })), Math.min(0, d3.min(vals)), Math.max(0, d3.max(vals)), EPL.f.pct1);
+});
+
+// Q2: regression of match difficulty on traits, market and model side by side
+dash.draw('q2-reg', (el) => {
+  const rows = EPL.ready(el, 'q2_regression', 'The regression results did not load.');
+  if (!rows) return;
+  const traits = [...new Set(rows.map((r) => r.trait))];
+  EPL.ci(el, traits.map((t) => {
+    const pair = [['market', dash.colors[1], 'Market'], ['model', dash.colors[0], 'Our model']];
+    const first = rows.find((r) => r.trait === t);
+    return {
+      name: first.label,
+      series: pair.map(([who, color, label]) => {
+        const r = rows.find((x) => x.trait === t && x.forecaster === who);
+        return { value: r.effect, lo: r.ci_lo, hi: r.ci_hi, color, sig: r.significant,
+          tip: `${label}: effect ${EPL.f.signed(r.effect)} (95% CI ${EPL.f.signed(r.ci_lo)} to ${EPL.f.signed(r.ci_hi)})` };
+      }),
+    };
+  }));
+});
+dash.draw('q2-traits', (tb) => fillTable(tb, 'q2_traits', [
+  ['group'], ['matches', EPL.f.int, 'n'], ['draw', EPL.f.pct, 'n'], ['skill_market', EPL.f.pct1, 'n'], ['skill_model', EPL.f.pct1, 'n'],
+]));
+
+// Q3
+const GAP_ORDER = ['all', 'early', 'gap_q', 'favourite', 'promoted'];
+dash.draw('q3-gap', (tb) => fillTable(tb, 'q3_gap', [
+  ['group'], ['matches', EPL.f.int, 'n'], ['gap', EPL.f.signed, 'n'], ['ci_lo', EPL.f.signed, 'n'], ['ci_hi', EPL.f.signed, 'n'], ['verdict', 'chip'],
+], (a, b) => GAP_ORDER.indexOf(a.trait) - GAP_ORDER.indexOf(b.trait)));
+dash.draw('q3-stack', (tb) => fillTable(tb, 'q3_stack', [
+  ['item'], ['value', (v, r) => (r.id === 'pool_vs_market' ? EPL.f.signed(v) : EPL.f.dec2(v)), 'n'],
+  ['ci_lo', (v, r) => (r.id === 'pool_vs_market' ? EPL.f.signed(v) : EPL.f.dec2(v)), 'n'],
+  ['ci_hi', (v, r) => (r.id === 'pool_vs_market' ? EPL.f.signed(v) : EPL.f.dec2(v)), 'n'],
+]));
+const BIN_NAME = { 1: 'Model much lower', 2: 'Model a bit lower', 3: 'About the same', 4: 'Model a bit higher', 5: 'Model much higher' };
+dash.draw('q3-disagree', (tb) => {
+  const g = dash.data('q3_disagree');
+  tb.replaceChildren();
+  if (g.status !== 'ok') return;
+  g.data.filter((r) => r.outcome === 'H').forEach((r) => {
+    const tr = tb.insertRow();
+    tr.dataset.key = r.id;
+    tr.insertCell().textContent = BIN_NAME[r.bin];
+    ['model_prob', 'market_prob', 'actual'].forEach((k) => { const td = tr.insertCell(); td.className = 'n'; td.textContent = EPL.f.pct(r[k]); });
+    tr.insertCell().append(chip(r.closer === 'market' ? 'Market' : 'Our model', r.closer === 'market' ? 'flat' : 'good'));
+  });
+});
+dash.draw('q3-shap', (el) => {
+  const rows = EPL.ready(el, 'q3_shap', 'The SHAP results did not load.');
+  if (!rows) return;
+  const hi = d3.max(rows, (r) => r.mean_abs_shap);
+  EPL.bars(el, rows.map((r) => ({
+    name: r.label,
+    bars: [{ value: r.mean_abs_shap, color: r.direction > 0 ? dash.colors[2] : dash.colors[0],
+      tip: `${r.label}: mean |SHAP| ${d3.format('.4f')(r.mean_abs_shap)}; ${r.direction > 0 ? 'higher values favour the market' : 'higher values favour our model'}` }],
+  })), 0, hi, d3.format('.3f'));
+});
+dash.draw('q3-draws', (tb) => fillTable(tb, 'q3_draw_bias', [
+  ['who', (v) => (v === 'market' ? 'Betting market' : 'Our model')],
+  ['draw_error_closest_20pct', EPL.f.pts, 'n'], ['draw_error_widest_20pct', EPL.f.pts, 'n'],
+  ['slope', EPL.f.signed, 'n'], ['ci_lo', EPL.f.signed, 'n'], ['ci_hi', EPL.f.signed, 'n'],
+]));
+})();
+</script>
+
+<script>
+(() => {
+// Match centre: pick a season, home team and away team
+const MATCH_DATE = (s) => d3.utcFormat('%a %-d %b %Y')(d3.utcParse('%Y-%m-%d')(s));
+const RESULT = { H: 'Home win', D: 'Draw', A: 'Away win' };
+const CODES = [['H', 'home', 0, 'Home win'], ['D', 'draw', 2, 'Draw'], ['A', 'away', 1, 'Away win']];
+const initials = (name) => {
+  const w = name.split(' ').filter((x) => x.length > 2 || name.split(' ').length === 1);
+  return (w.length === 1 ? w[0].slice(0, 2) : w.slice(0, 3).map((x) => x[0]).join('')).toUpperCase();
+};
+const inSeason = (rows) => rows.filter((r) => r.season === EPLpick.season);
+const fixPick = (rows) => {
+  const seasons = [...new Set(rows.map((r) => r.season))];
+  if (!seasons.includes(EPLpick.season)) EPLpick.season = seasons[seasons.length - 1];
+  const s = inSeason(rows);
+  const homes = [...new Set(s.map((r) => r.home))].sort(d3.ascending);
+  if (!homes.includes(EPLpick.home)) EPLpick.home = homes[0];
+  const aways = s.filter((r) => r.home === EPLpick.home).map((r) => r.away).sort(d3.ascending);
+  if (!aways.includes(EPLpick.away)) EPLpick.away = aways[0];
+  return { seasons, homes, aways };
+};
+const current = (rows) => rows.find((x) => x.season === EPLpick.season && x.home === EPLpick.home && x.away === EPLpick.away);
+const closeFold = () => document.querySelectorAll('#match-fold').forEach((d) => { d.open = false; });
+const redrawMatch = (...names) => names.forEach((n) => dash.draw(n));
+const ALL_MATCH = ['match-hero', 'match-radar', 'match-reveal'];
+const el$ = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+
+// One row of three probability tiles plus a split bar
+const oddsRow = (r, prefix, who, hit) => {
+  const where = 'match_id=' + encodeURIComponent(r.match_id);
+  const wrap = el$('div');
+  wrap.style.display = 'flex'; wrap.style.flexDirection = 'column'; wrap.style.gap = '8px';
+  const grid = el$('div', 'odds');
+  grid.append(el$('div', 'who', who));
+  const vals = CODES.map(([, k]) => r[`${prefix}_${k}`]);
+  const top = Math.max(...vals);
+  CODES.forEach(([code, k, , label], i) => {
+    const v = vals[i];
+    const tile = el$('div', 'tile' + (v === top ? ' fav' : '') + (hit && r.result === code ? ' hit' : ''));
+    const pct = el$('div', 'pct', EPL.f.pct(v));
+    pct.dataset.source = 'matches'; pct.dataset.field = `${prefix}_${k}`; pct.dataset.where = where;
+    tile.append(el$('div', 'odds-h', label), pct);
+    if (prefix === 'market') tile.append(el$('div', 'cap', 'implied odds ' + d3.format('.2f')(1 / v)));
+    grid.append(tile);
+  });
+  const bar = el$('div', 'probbar');
+  CODES.forEach(([, , ci], i) => { const s = el$('div'); s.style.width = vals[i] * 100 + '%'; s.style.background = dash.colors[ci]; bar.append(s); });
+  wrap.append(grid, bar);
+  return wrap;
+};
+
+dash.draw('pick-season', (sel) => {
+  const g = dash.data('matches');
+  if (g.status !== 'ok') { sel.replaceChildren(); return; }
+  const { seasons } = fixPick(g.data);
+  sel.replaceChildren(...seasons.map((s) => new Option(s, s)));
+  sel.value = EPLpick.season;
+  sel.onchange = () => { EPLpick.season = sel.value; closeFold(); redrawMatch('pick-home', 'pick-away', ...ALL_MATCH); };
+});
+
+dash.draw('pick-home', (sel) => {
+  const g = dash.data('matches');
+  if (g.status !== 'ok') { sel.replaceChildren(); return; }
+  const { homes } = fixPick(g.data);
+  sel.replaceChildren(...homes.map((t) => new Option(t, t)));
+  sel.value = EPLpick.home;
+  sel.onchange = () => { EPLpick.home = sel.value; closeFold(); redrawMatch('pick-away', ...ALL_MATCH); };
+});
+
+dash.draw('pick-away', (sel) => {
+  const g = dash.data('matches');
+  if (g.status !== 'ok') { sel.replaceChildren(); return; }
+  const { aways } = fixPick(g.data);
+  sel.replaceChildren(...aways.map((t) => new Option(t, t)));
+  sel.value = EPLpick.away;
+  sel.onchange = () => { EPLpick.away = sel.value; closeFold(); redrawMatch(...ALL_MATCH); };
+});
+
+document.querySelectorAll('#random-match').forEach((b) => b.addEventListener('click', () => {
+  const g = dash.data('matches');
+  if (g.status !== 'ok' || !g.data.length) return;
+  const r = g.data[Math.floor(Math.random() * g.data.length)];
+  Object.assign(EPLpick, { season: r.season, home: r.home, away: r.away });
+  closeFold();
+  redrawMatch('pick-season', 'pick-home', 'pick-away', ...ALL_MATCH);
+}));
+
+document.querySelectorAll('#match-fold').forEach((d) => d.addEventListener('toggle', () => {
+  if (EPLpick.revealed === d.open) return;
+  EPLpick.revealed = d.open;
+  dash.draw('match-hero');
+}));
+
+// Teams and our model's forecast
+dash.draw('match-hero', (el) => {
+  const rows = EPL.ready(el, 'matches', 'The match data did not load.');
+  if (!rows) return;
+  fixPick(rows);
+  const r = current(rows);
+  if (!r) { el.replaceChildren(); return; }
+  const where = 'match_id=' + encodeURIComponent(r.match_id);
+  const team = (name, side, ci) => {
+    const t = el$('div', 'team');
+    const b = el$('div', 'badge', initials(name));
+    b.style.background = dash.colors[ci];
+    t.append(b, el$('div', 'tname', name), el$('div', 'cap', side));
+    return t;
+  };
+  const mid = el$('div', 'vs');
+  const grp = el$('div', 'cap', 'Group: ' + r.group);
+  grp.dataset.source = 'matches'; grp.dataset.field = 'group'; grp.dataset.where = where;
+  mid.append(el$('div', 'vs-word', 'vs'), el$('div', 'cap', MATCH_DATE(r.date)), grp);
+  const teams = el$('div', 'teams');
+  teams.append(team(r.home, 'Home', 0), mid, team(r.away, 'Away', 1));
+  el.replaceChildren(teams, oddsRow(r, 'model', 'Our model', EPLpick.revealed));
+});
+
+// Radar of both teams' pre-match form
+const AXES = [
+  ['gd38', 'Goal diff', '(last 38)', d3.format('+.2f')],
+  ['sot38', 'Shots on target', '(last 38)', d3.format('.1f')],
+  ['pts5', 'Points', '(last 5)', d3.format('.1f')],
+  ['gd5', 'Goal diff', '(last 5)', d3.format('+.1f')],
+  ['rating', 'Starting XI', 'rating', d3.format('.1f')],
+];
+dash.draw('match-radar', (el) => {
+  const form = EPL.ready(el, 'team_form', 'The team stats did not load.');
+  if (!form) return;
+  const m = dash.data('matches');
+  if (m.status !== 'ok') { el.replaceChildren(); return; }
+  fixPick(m.data);
+  const r = current(m.data);
+  const f = r && form.find((x) => x.match_id === r.match_id);
+  if (!f) { el.replaceChildren(); return; }
+  const where = 'match_id=' + encodeURIComponent(f.match_id);
+
+  const w = Math.max(240, Math.min(el.clientWidth || 340, 380));
+  const pad = w < 320 ? 58 : 70;
+  const R = w / 2 - pad;
+  const cx = w / 2;
+  const cy = R + 34;
+  const h = cy + R + 40;
+  const ang = (i) => -Math.PI / 2 + (i * 2 * Math.PI) / AXES.length;
+  const pt = (i, v) => [cx + Math.cos(ang(i)) * R * v, cy + Math.sin(ang(i)) * R * v];
+
+  const root = d3.select(el);
+  root.selectAll('*').remove();
+  const tp = EPL.tip(el);
+  const svg = root.append('svg').attr('width', w).attr('height', h).attr('viewBox', `0 0 ${w} ${h}`)
+    .attr('role', 'img').attr('aria-label', `Radar chart: ${r.home} and ${r.away} on five pre-match measures, as percentiles`);
+  [0.25, 0.5, 0.75, 1].forEach((v) => {
+    svg.append('polygon').attr('class', 'ring').attr('points', AXES.map((_, i) => pt(i, v).join(',')).join(' '));
+  });
+  AXES.forEach(([, a, b], i) => {
+    const [x, y] = pt(i, 1);
+    svg.append('line').attr('class', 'spoke').attr('x1', cx).attr('y1', cy).attr('x2', x).attr('y2', y);
+    const [lx, ly] = pt(i, 1.16);
+    const c = Math.cos(ang(i));
+    const t = svg.append('text').attr('class', 'ax-label').attr('x', lx).attr('y', ly)
+      .attr('text-anchor', Math.abs(c) < 0.2 ? 'middle' : c > 0 ? 'start' : 'end');
+    const dy0 = Math.sin(ang(i)) < -0.9 ? -10 : Math.sin(ang(i)) > 0.5 ? 4 : -2;
+    t.append('tspan').attr('x', lx).attr('dy', dy0).text(a);
+    t.append('tspan').attr('x', lx).attr('dy', 13).text(b);
+  });
+  [['home', r.home, 0], ['away', r.away, 1]].forEach(([side, name, ci]) => {
+    const pts = AXES.map(([k], i) => pt(i, Math.max(0.02, f[`${side}_${k}_pct`])));
+    svg.append('polygon').attr('points', pts.map((p) => p.join(',')).join(' '))
+      .style('fill', dash.colors[ci]).style('fill-opacity', 0.16).style('stroke', dash.colors[ci]).style('stroke-width', 2)
+      .style('stroke-linejoin', 'round');
+    pts.forEach((p, i) => {
+      const [k, a, b, fmt] = AXES[i];
+      svg.append('circle').attr('cx', p[0]).attr('cy', p[1]).attr('r', 4.5)
+        .style('fill', dash.colors[ci]).style('stroke', 'var(--color-panel)').style('stroke-width', 1.5)
+        .on('mousemove', (ev) => tp.show(ev, `${name}: ${a.toLowerCase()} ${b} ${fmt(f[`${side}_${k}`])}, better than ${d3.format('.0%')(f[`${side}_${k}_pct`])} of teams`))
+        .on('mouseleave', () => tp.hide());
+    });
+  });
+
+  const legend = root.append('div').attr('class', 'legend');
+  [[r.home, 0], [r.away, 1]].forEach(([n, ci]) => {
+    const s = legend.append('span');
+    s.append('i').attr('class', 'sw').style('background', dash.colors[ci]);
+    s.append('span').text(n);
+  });
+
+  const tbl = root.append('div').attr('class', 'tbl').style('width', '100%').append('table').attr('class', 'stat-table');
+  const hr = tbl.append('thead').append('tr');
+  hr.append('th').text('Before kick-off');
+  hr.append('th').attr('class', 'n').text(r.home);
+  hr.append('th').attr('class', 'n').text(r.away);
+  const tb = tbl.append('tbody');
+  AXES.forEach(([k, a, b, fmt]) => {
+    const tr = tb.append('tr');
+    tr.append('td').text(`${a} ${b}`);
+    const hv = f[`home_${k}`];
+    const av = f[`away_${k}`];
+    [['home', hv, hv > av], ['away', av, av > hv]].forEach(([side, v, up]) => {
+      tr.append('td').attr('class', 'n' + (up ? ' up' : '')).text(fmt(v))
+        .attr('data-source', 'team_form').attr('data-field', `${side}_${k}`).attr('data-where', where);
+    });
+  });
+});
+
+// Bookmakers and the result, inside the fold
+dash.draw('match-reveal', (el) => {
+  const rows = EPL.ready(el, 'matches', 'The match data did not load.');
+  if (!rows) return;
+  fixPick(rows);
+  const r = current(rows);
+  if (!r) { el.replaceChildren(); return; }
+  const where = 'match_id=' + encodeURIComponent(r.match_id);
+  const key = { H: 'home', D: 'draw', A: 'away' }[r.result];
+  const pm = r[`model_${key}`];
+  const pk = r[`market_${key}`];
+  const mk = (n, field) => { n.dataset.source = 'matches'; n.dataset.field = field; n.dataset.where = where; return n; };
+
+  const res = el$('div', 'reveal');
+  const box = el$('div');
+  box.style.display = 'flex'; box.style.flexDirection = 'column'; box.style.gap = '4px'; box.style.flex = '1 1 260px';
+  const ft = el$('div', 'ft');
+  ft.append(el$('span', null, 'Full time '), mk(el$('span', null, r.score), 'score'), el$('span', null, ' · ' + RESULT[r.result]));
+  const line = el$('p', 'cap');
+  line.append(el$('span', null, 'Probability given to what actually happened, which is what we score: our model '), mk(el$('span', 'fig', EPL.f.pct(pm)), `model_${key}`),
+    el$('span', null, ', bookmakers '), mk(el$('span', 'fig', EPL.f.pct(pk)), `market_${key}`), el$('span', null, '. Higher is better.'));
+  box.append(ft, line);
+  res.append(box);
+  el.replaceChildren(oddsRow(r, 'market', 'Bookmakers', true), res);
+});
+})();
+</script>
+
+</div>
+<script>dash._start();</script>
+</body>
+</html>
