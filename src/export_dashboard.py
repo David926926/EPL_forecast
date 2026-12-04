@@ -18,7 +18,7 @@ DATA = {}
 
 MODEL = {"logit": "Logistic regression", "cart": "Decision tree", "random_forest": "Random forest",
          "lightgbm": "LightGBM", "xgboost": "XGBoost", "mlp": "Neural network (MLP)", "deep_mlp": "Deeper neural network",
-         "strength_baseline": "Logistic regression", "ensemble_top3": "Ensemble of top 3 models",
+         "strength_baseline": "Logistic regression", "best_single": "Best single model", "ensemble_top3": "Ensemble of top 3 models",
          "ensemble_top5": "Ensemble of top 5 models", "frequency": "Frequency baseline", "market": "Betting market"}
 FEAT = {"F1": "Ratings", "F2": "Ratings + team", "F3": "Ratings + team + form", "T": "Team only", "-": ""}
 
@@ -29,18 +29,18 @@ def dump(name, rows, inputs=None):
 
 # Q1
 s = pd.read_csv(T / "q1_summary.csv")
-best = pd.read_csv(T / "q1_best.csv").query("chosen").iloc[0]
 s["id"] = s.model + "_" + s.layer.str.replace("-", "base")
 s["method"] = s.model.map(MODEL)
 s["features"] = s.layer.map(FEAT)
 s.loc[s.model == "strength_baseline", "features"] = "Goal-difference gap only"
 s["role"] = ""
-s.loc[(s.model == best.model) & (s.layer == best.layer), "role"] = "Best single model on validation"
+s.loc[s.model == "best_single", "role"] = "Best single model on validation"
+s.loc[s.model == "best_single", "features"] = "Picked per test season"
 s.loc[s.model == "ensemble_top5", "role"] = "Final model"
 s.loc[s.model == "ensemble_top3", "role"] = "Ensemble"
 s.loc[s.model.isin(["frequency", "market"]), "role"] = "Reference"
 dump("q1_models.json", s[["id", "method", "features", "role", "log_loss", "gap_closed", "accuracy", "n"]]
-     .round({"log_loss": 4, "gap_closed": 4, "accuracy": 4}), "report/tables/q1_summary.csv, q1_best.csv")
+     .round({"log_loss": 4, "gap_closed": 4, "accuracy": 4}), "report/tables/q1_summary.csv")
 
 b = pd.read_csv(T / "q1_bootstrap.csv")
 lab = {("F2", "F1"): "Add team performance to ratings", ("F3", "F2"): "Add form and context",

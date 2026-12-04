@@ -1,4 +1,5 @@
-"""Step 4 figures (static PNGs for the report). Run after src.clustering: python -m src.cluster_figures"""
+"""Figures for the match groups (Question 2, step 1) and the shared palette. Run after src.clustering:
+python -m src.cluster_figures"""
 import matplotlib
 
 matplotlib.use("Agg")
@@ -6,8 +7,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.clustering import SEGMENTS, SEGMENTS_PATH, TABLES, load, wilson
-from src.config import FIGURES
+from src.clustering import SEGMENTS, load, wilson
+from src.config import FIGURES, SEGMENTS_PATH, TABLES
 from src.features import GAP_COLS
 
 # Reference palette (dataviz skill): categorical slots in fixed order, neutral ink for text.
@@ -16,6 +17,8 @@ OUTCOME = {"H": BLUE, "D": ORANGE, "A": AQUA}
 SEG_COLOR = {"even": BLUE, "middle": ORANGE, "lopsided": AQUA}
 SEG_NAME = {"even": "Even", "middle": "Middle", "lopsided": "Lopsided"}
 INK, INK2, MUTED, GRID, SURFACE = "#0b0b0b", "#52514e", "#8a8984", "#e4e3df", "#fcfcfb"
+MODEL_COLORS = {"logit": BLUE, "cart": "#7a5af5", "random_forest": ORANGE, "lightgbm": AQUA,
+                "xgboost": "#c43e7a", "mlp": YELLOW, "deep_mlp": "#0b0b0b"}
 SEQ = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"]
 LABELS = {"abs_gd38_diff": "|38-match goal diff|", "abs_xi_rating_diff": "|XI rating diff|",
           "abs_form_pts_diff": "|form PPG diff|"}
@@ -95,57 +98,59 @@ def fig_gap_features(d):
     ax.set_yticks(range(len(names)), names, fontsize=7)
     ax.grid(False)
     ax.set_title("Spearman correlation", fontsize=9)
-    fig.suptitle("Clustering inputs: distributions and rank correlations (2009/10–2015/16)",
+    fig.suptitle("Three strength-gap variables: distributions and rank correlations (2009/10–2015/16)",
                  x=0.01, ha="left", fontweight="bold", fontsize=11)
     fig.tight_layout()
     save(fig, "cluster_gap_features.png")
 
 
-def fig_model_selection(grid):
-    g = grid[grid.fold == 4]
+def fig_model_selection(grid, specs):
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 3.4))
-    for cov, col in zip(["full", "diag", "tied", "spherical"], [BLUE, ORANGE, AQUA, YELLOW]):
-        s = g[(g.method == "gmm") & (g["cov"] == cov)]
-        a1.plot(s.k, s.bic, "o-", color=col, ms=6, mec=SURFACE, mew=1.5, label=cov)
-    best = g[g.method == "gmm"].sort_values("bic").iloc[0]
-    a1.annotate(f"min BIC: k={int(best.k)}, {best['cov']}", (best.k, best.bic), xytext=(-110, 30),
-                textcoords="offset points", fontsize=8, color=INK2, arrowprops={"arrowstyle": "-", "color": MUTED})
-    a1.set(xlabel="k", ylabel="BIC (lower is better)", title="GMM: BIC by k and covariance type")
-    a1.legend(title="covariance", fontsize=8, title_fontsize=8)
-    gm = g[g.method == "gmm"].groupby("k").silhouette.max()
-    km = g[g.method == "kmeans"].set_index("k").silhouette
-    a2.axhspan(0, 0.25, color=GRID, alpha=0.6, lw=0)
-    a2.axhspan(0.25, 0.5, color=GRID, alpha=0.25, lw=0)
-    a2.text(6.1, 0.49, "0.25–0.5: weak structure", ha="right", va="top", fontsize=8, color=INK2)
-    a2.text(6.1, 0.24, "< 0.25: no substantial structure", ha="right", va="top", fontsize=8, color=INK2)
-    a2.plot(gm.index, gm.values, "o-", color=BLUE, ms=6, mec=SURFACE, mew=1.5, label="GMM (best cov per k)")
-    a2.plot(km.index, km.values, "s-", color=ORANGE, ms=6, mec=SURFACE, mew=1.5, label="K-means")
-    a2.plot(best.k, best.silhouette, "D", color=INK, ms=7, mec=SURFACE, mew=1.5,
-            label=f"chosen GMM (k={int(best.k)}, {best['cov']}): {best.silhouette:.2f}")
-    a2.set(xlabel="k", ylabel="Silhouette", title="Silhouette: weak structure at best", ylim=(0, 0.6))
-    a2.legend(fontsize=8, loc="lower left")
+    for fold, col in zip(sorted(grid.fold.unique()), [BLUE, ORANGE, AQUA, YELLOW]):
+        g = grid[(grid.fold == fold) & (grid["cov"] == "full")].sort_values("k")
+        a1.plot(g.k, g.bic - g.bic.min(), "o-", color=col, ms=6, mec=SURFACE, mew=1.5, label=f"fold {fold}")
+        a2.plot(g.k[g.k > 1], g.silhouette[g.k > 1], "o-", color=col, ms=6, mec=SURFACE, mew=1.5, label=f"fold {fold}")
+    a1.axvline(3, color=MUTED, lw=0.8, ls=(0, (2, 2)))
+    a1.set(xlabel="number of components k", ylabel="BIC − lowest BIC of the fold",
+           title="BIC by k (one-dimensional GMM on the gap)")
+    a1.legend(fontsize=8)
+    a2.axvline(3, color=MUTED, lw=0.8, ls=(0, (2, 2)))
+    a2.set(xlabel="number of components k", ylabel="Silhouette", ylim=(0, 1),
+           title="Silhouette (high for any cut of one variable)")
     for a in (a1, a2):
-        a.set_xticks(range(2, 7))
-    fig.suptitle("Model selection on fold-4 training seasons (2009/10–2013/14)", x=0.01, ha="left",
-                 fontweight="bold", fontsize=11)
+        a.set_xticks(range(1, 7))
+    key = specs.key_feature.iloc[0]
+    fig.suptitle(f"Grouping variable |{key}|, train seasons of each fold; three groups fixed in advance (dashed)",
+                 x=0.01, ha="left", fontweight="bold", fontsize=11)
     fig.tight_layout()
     save(fig, "cluster_model_selection.png")
 
 
-def fig_cluster_outcomes(prof):
-    prof = prof.assign(o=prof.segment.map({s: i for i, s in enumerate(SEGMENTS)})).sort_values(["o", "abs_gd38_diff"])
-    names = [f"{SEG_NAME[s].upper()} · cluster {c}\n|gd38| {r:.2f}, n={n}"
-             for c, s, r, n in zip(prof.index, prof.segment, prof.abs_gd38_diff, prof.n)]
-    fig, ax = plt.subplots(figsize=(7.5, 3.8))
-    stacked_outcomes(ax, prof, names)
-    ax.legend(ncol=3, loc="lower center", bbox_to_anchor=(0.5, 1.0), fontsize=8)
-    ax.set_title("Fold-4 GMM clusters and the type each is merged into (all seasons 2009/10–2015/16)", pad=24)
-    save(fig, "cluster_outcomes.png")
+def fig_mixture(lab4, prof4, spec4):
+    """Fold-4 train gap distribution with the three fitted components and the group boundaries."""
+    tr = lab4[lab4.split == "train"]
+    fig, ax = plt.subplots(figsize=(7.5, 3.6))
+    ax.hist(tr.gap, bins=40, density=True, color=GRID, edgecolor=SURFACE, linewidth=0.6, label="train matches")
+    x = np.linspace(0, tr.gap.max(), 400)
+    total = np.zeros_like(x)
+    for _, r in prof4.iterrows():
+        dens = r.weight * np.exp(-0.5 * ((x - r.mean_gap) / r.sd_gap) ** 2) / (r.sd_gap * np.sqrt(2 * np.pi))
+        total += dens
+        ax.plot(x, dens, color=SEG_COLOR[r.segment], lw=1.8,
+                label=f"{SEG_NAME[r.segment]}: mean {r.mean_gap:.2f}, {r.train_share:.0%} of matches")
+    ax.plot(x, total, color=INK2, lw=1.2, ls=(0, (4, 2)), label="mixture")
+    for c in [spec4.cut_1, spec4.cut_2]:
+        ax.axvline(c, color=INK2, lw=0.8, ls=(0, (2, 2)))
+        ax.text(c, ax.get_ylim()[1] * 0.97, f" {c:.2f}", fontsize=8, color=INK2, va="top")
+    ax.set(xlabel=f"|{spec4.key_feature}| (goals per match)", ylabel="density",
+           title="Three-component GMM on the strength gap (fold 4, train 2009/10–2013/14)")
+    ax.legend(fontsize=7.5, loc="upper right")
+    save(fig, "cluster_mixture.png")
 
 
 def fig_segment_overview(outcomes, pred):
     o = outcomes[(outcomes["sample"].str.startswith("pooled")) & (outcomes.definition == "GMM")].set_index("segment").loc[SEGMENTS]
-    p = pred.set_index("segment").loc[SEGMENTS]
+    p = pred[pred.definition == "GMM"].set_index("segment").loc[SEGMENTS]
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 3.2), gridspec_kw={"width_ratios": [1.5, 1]})
     stacked_outcomes(a1, o, [f"{SEG_NAME[s]}\n(n={n})" for s, n in zip(SEGMENTS, o.n)])
     a1.legend(ncol=3, loc="lower center", bbox_to_anchor=(0.5, 1.0), fontsize=8)
@@ -169,7 +174,7 @@ def fig_definitions(outcomes):
     o = outcomes[outcomes["sample"].str.startswith("pooled")]
     fig, ax = plt.subplots(figsize=(7.5, 3.4))
     y = np.arange(3)
-    for off, name, col in [(-0.2, "GMM", BLUE), (0.0, "|gd38| quantile rule", ORANGE), (0.2, "K-means", AQUA)]:
+    for off, name, col in [(-0.2, "GMM", BLUE), (0.0, "Tertiles of the gap", ORANGE), (0.2, "Earlier 3-gap GMM", AQUA)]:
         c = o[o.definition == name].set_index("segment").reindex(SEGMENTS)
         ok = c.n.notna().to_numpy()
         ax.hlines((y + off)[ok], c.D_ci_lo[ok], c.D_ci_hi[ok], color=col, lw=1.4)
@@ -179,7 +184,7 @@ def fig_definitions(outcomes):
     ax.invert_yaxis()
     ax.xaxis.set_major_formatter(PCT)
     ax.set_xlabel("Draw rate in the type, pooled test seasons (95% Wilson CI)")
-    ax.set_title("GMM types vs a plain |gd38| quantile rule (K-means k=2 has no middle type)")
+    ax.set_title("Draw rate by group under three ways of grouping")
     ax.legend(fontsize=8, loc="lower right")
     save(fig, "cluster_definition_comparison.png")
 
@@ -200,37 +205,22 @@ def fig_test_seasons(per):
     save(fig, "cluster_test_seasons.png")
 
 
-def fig_scatter(lab4, d):
-    x = lab4.merge(d[["match_api_id", "abs_gd38_diff", "abs_xi_rating_diff"]], on="match_api_id")
-    fig, ax = plt.subplots(figsize=(5.8, 4))
-    for s in ["middle", "lopsided", "even"]:
-        g = x[x.segment == s]
-        ax.scatter(g.abs_gd38_diff, g.abs_xi_rating_diff, s=9, color=SEG_COLOR[s], lw=0.3, edgecolor=SURFACE,
-                   alpha=0.85, label=SEG_NAME[s])
-    ax.set(xlabel="|38-match goal diff| (goals per match)", ylabel="|XI rating diff|",
-           title="Match types in two of the three gap dimensions (fold-4 model)")
-    h, l = ax.get_legend_handles_labels()
-    order = [l.index(SEG_NAME[s]) for s in SEGMENTS]
-    ax.legend([h[i] for i in order], [l[i] for i in order], fontsize=8, markerscale=2)
-    save(fig, "cluster_segment_scatter.png")
-
-
 def main():
     d = load()
     grid = pd.read_csv(TABLES / "cluster_model_selection.csv")
-    prof = pd.read_csv(TABLES / "cluster_outcomes_fold4.csv", index_col=0)
+    specs = pd.read_csv(TABLES / "cluster_fold_specs.csv")
+    prof = pd.read_csv(TABLES / "cluster_profiles.csv")
     outcomes = pd.read_csv(TABLES / "cluster_segment_outcomes.csv")
     pred = pd.read_csv(TABLES / "cluster_predictability.csv")
     per = pd.read_csv(TABLES / "cluster_test_season_outcomes.csv")
     lab = pd.read_parquet(SEGMENTS_PATH)
     fig_draw_vs_gap(d)
     fig_gap_features(d)
-    fig_model_selection(grid)
-    fig_cluster_outcomes(prof)
+    fig_model_selection(grid, specs)
+    fig_mixture(lab[lab.fold == 4], prof[prof.fold == 4], specs[specs.fold == 4].iloc[0])
     fig_segment_overview(outcomes, pred)
     fig_definitions(outcomes)
     fig_test_seasons(per)
-    fig_scatter(lab[lab.fold == 4], d)
     print("saved:", sorted(p.name for p in FIGURES.glob("cluster_*.png")))
 
 

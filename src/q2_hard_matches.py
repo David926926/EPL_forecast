@@ -28,9 +28,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.clustering import SEGMENTS_PATH, TABLES, wilson
+from src.clustering import wilson
 from src.cluster_figures import BLUE, INK, INK2, MUTED, SURFACE, save
-from src.config import FEATURES_PATH, FOLDS, MARKET_PATH
+from src.config import FEATURES_PATH, FOLDS, MARKET_PATH, TABLES
+from src.modeling import fold_splits
 from src.q1_global import FINAL, PRED_PATH as Q1_PRED
 
 P = ["p_H", "p_D", "p_A"]
@@ -103,7 +104,7 @@ def part1(d):
 
 # ------------------------------------------------------------------ part 2: how much harder
 def gap_quintiles(d):
-    seg = pd.read_parquet(SEGMENTS_PATH)[["fold", "match_api_id", "split"]]
+    seg = fold_splits()[["fold", "match_api_id", "split"]]
     f = pd.read_parquet(FEATURES_PATH)[["match_api_id", "abs_gd38_diff", "y_int"]]
     allf = seg.merge(f, on="match_api_id")
     q = pd.Series(index=d.index, dtype=object)
@@ -158,7 +159,7 @@ def part2(d):
     f["promoted"] = np.where((f.home_promoted + f.away_promoted) > 0, "Promoted club plays", "No promoted club")
     f["form_vs_strength"] = np.where((np.sign(f.form_pts_diff) * np.sign(f.gd38_diff)) < 0,
                                      "Form contradicts strength", "Form agrees with strength")
-    seg = pd.read_parquet(SEGMENTS_PATH)[["fold", "match_api_id", "split"]]
+    seg = fold_splits()[["fold", "match_api_id", "split"]]
     for trait in ["early", "promoted", "form_vs_strength"]:
         allf = seg.merge(f[["match_api_id", "y_int", trait]], on="match_api_id")
         hg = {fo["fold"]: allf[(allf.fold == fo["fold"]) & allf.split.isin(["train", "val"])].rename(columns={trait: "g"})

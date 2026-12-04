@@ -8,12 +8,18 @@ Grid: 7 models x 4 feature sets.
   feature sets      F1 (ratings), F2 (+ team performance), F3 (+ form and context), T (team performance only)
 plus the gd38-only logit ("strength") and the frequency / market baselines.
 
-Ensembles: the average of the top-3 and top-5 models by validation log loss. For fold k only the validation
-seasons of folds 1..k count, all of which end before fold k's test season. The top-5 ensemble is the final
-Q1 model, fixed in advance; Questions 2 and 3 use it (FINAL).
-The single best model by mean validation log loss is reported too (q1_best.csv).
-Writes data/processed/q1_predictions.parquet, report/tables/q1_*.csv, figures/q1_*.png.
-Run after src.clustering: python -m src.q1_global
+Selection on validation only. For fold k only the validation seasons of folds 1..k count, all of which end
+before fold k's test season:
+  best_single    the model with the lowest mean validation log loss over folds 1..k (can differ by fold);
+  ensemble_top3  the average of the 3 best models by the same rule;
+  ensemble_top5  the average of the 5 best (the final Q1 model, FINAL, used by Questions 2 and 3; the top-3
+                 ensemble is reported next to it as a sensitivity check).
+Key feature for Question 2: a one-feature logistic regression for every continuous pre-match feature, scored on
+the validation season; for fold k the feature with the lowest mean validation log loss over folds 1..k is the
+key feature that src.clustering groups matches on (q1_key_feature.csv).
+Writes data/processed/q1_predictions.parquet (test) and q1_val_predictions.parquet (val, used by Q2 to choose
+the blend weight), report/tables/q1_*.csv, figures/q1_*.png.
+Run after src.market: python -m src.q1_global
 """
 import time
 
@@ -25,59 +31,78 @@ import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
 
-from src.clustering import TABLES
-from src.cluster_figures import BLUE, INK, INK2, MUTED, SURFACE, save
-from src.config import FOLDS, PROCESSED
-from src.modeling import baselines, load_fold, run
-from src.per_type_models import ALL_LAYERS, INCREMENTS, LAYER_LABEL, MODEL_COLORS, MODEL_ORDER, per_match_logloss
+from src.cluster_figures import BLUE, INK, INK2, MODEL_COLORS, MUTED, SURFACE, save
+from src.config import FOLDS, KEY_FEATURE_PATH, PROCESSED, TABLES
+from src.evaluate import P_COLS as P, per_match_logloss
+from src.features import BINARY_COLS, F3_COLS
+from src.modeling import (ALL_LAYERS, FEATURE_SETS, INCREMENTS, LAYER_LABEL, MODEL_ORDER, baselines,
+                          fit_predict, load_fold)
 
 PRED_PATH = PROCESSED / "q1_predictions.parquet"
+VAL_PRED_PATH = PROCESSED / "q1_val_predictions.parquet"
 BEST_PATH = TABLES / "q1_best.csv"
+MEMBERS_PATH = TABLES / "q1_ensemble_members.csv"
 N_BOOT = 2000
-P = ["p_H", "p_D", "p_A"]
 KEY = ["fold", "match_api_id"]
-Q1_MODELS = MODEL_ORDER + ["deep_mlp"]
-COLORS = {**MODEL_COLORS, "deep_mlp": INK}
-ENSEMBLES = {"ensemble_top3": 3, "ensemble_top5": 5}
+Q1_MODELS = MODEL_ORDER
+COLORS = MODEL_COLORS
+SELECTED = {"best_single": 1, "ensemble_top3": 3, "ensemble_top5": 5}
 FINAL = ("ensemble_top5", "-")
+KEY_CANDIDATES = [c for c in F3_COLS if c not in BINARY_COLS]
 MODEL_LABEL = {"logit": "Logistic regression", "cart": "Decision tree", "random_forest": "Random forest",
                "lightgbm": "LightGBM", "xgboost": "XGBoost", "mlp": "MLP", "deep_mlp": "Deeper network",
-               "strength_baseline": "gd38-only logit", "ensemble_top3": "Ensemble, top 3",
-               "ensemble_top5": "Ensemble, top 5", "frequency": "Frequency", "market": "Market"}
+               "strength_baseline": "gd38-only logit", "best_single": "Best single model (validation)",
+               "ensemble_top3": "Ensemble, top 3", "ensemble_top5": "Ensemble, top 5", "frequency": "Frequency",
+               "market": "Market"}
 
 
 def fit_fold(fold):
-    d = load_fold(fold).assign(segment="all")
-    preds, metas = [], []
-    for name, pred in baselines(d, "all"):
+    d = load_fold(fold)
+    tr, va = (d.split == "train").to_numpy(), (d.split == "val").to_numpy()
+    preds, vals, metas, keys = [], [], [], []
+    for name, pred in baselines(d):
         preds.append(pred.assign(fold=fold["fold"], model=name, layer="-"))
     for model, layer in [("logit", "Strength")] + [(m, l) for m in Q1_MODELS for l in ALL_LAYERS]:
-        pred, meta, _ = run(d, model, layer, "segment", "all")
+        pv, pt, meta, _ = fit_predict(d, model, FEATURE_SETS[layer], tr, va)
         label, lay = ("strength_baseline", "-") if layer == "Strength" else (model, layer)
-        preds.append(pred.assign(fold=fold["fold"], model=label, layer=lay))
+        preds.append(pt.assign(fold=fold["fold"], model=label, layer=lay))
+        vals.append(pv.assign(fold=fold["fold"], model=label, layer=lay))
         metas.append({**meta, "fold": fold["fold"], "model": label, "layer": lay})
-    return pd.concat(preds, ignore_index=True), pd.DataFrame(metas)
+    for c in KEY_CANDIDATES:
+        _, _, meta, _ = fit_predict(d, "logit", [c], tr, va)
+        keys.append({"fold": fold["fold"], "feature": c, "val_log_loss": meta["val_log_loss"]})
+    return (pd.concat(preds, ignore_index=True), pd.concat(vals, ignore_index=True), pd.DataFrame(metas),
+            pd.DataFrame(keys))
 
 
-def best_by_validation(meta):
-    v = meta.groupby(["model", "layer"], as_index=False).val_log_loss.mean().sort_values("val_log_loss")
-    return v.reset_index(drop=True)
+def key_feature(keys):
+    """Fold k: rank the one-feature logits by mean validation log loss over folds 1..k."""
+    out = []
+    for fold in FOLDS:
+        k = fold["fold"]
+        r = keys[keys.fold <= k].groupby("feature").val_log_loss.mean().sort_values()
+        own = keys[keys.fold == k].set_index("feature").val_log_loss
+        out.append(pd.DataFrame({"fold": k, "feature": r.index, "mean_val_log_loss_folds_1_to_k": r.to_numpy(),
+                                 "val_log_loss_this_fold": own.loc[r.index].to_numpy(), "rank": np.arange(1, len(r) + 1),
+                                 "chosen": np.arange(len(r)) == 0}))
+    return pd.concat(out, ignore_index=True)
 
 
-def ensembles(preds, meta):
-    """Average of the top-k models by validation log loss over folds 1..k (no look-ahead)."""
-    cands = preds[~preds.model.isin(["frequency", "market"])]
-    out, picks = [], []
-    for name, k_top in ENSEMBLES.items():
+def selected_models(preds, vals, meta):
+    """best_single and the top-k ensembles, picked on validation seasons 1..k only (no look-ahead)."""
+    cands = meta[~meta.model.isin(["frequency", "market"])]
+    out_t, out_v, picks = [], [], []
+    for name, k_top in SELECTED.items():
         for fold in FOLDS:
             k = fold["fold"]
-            top = meta[meta.fold <= k].groupby(["model", "layer"]).val_log_loss.mean().nsmallest(k_top)
-            picks.append({"ensemble": name, "fold": k, "members": "; ".join(f"{m} {l}" for m, l in top.index)})
-            sub = cands[(cands.fold == k) & cands.set_index(["model", "layer"]).index.isin(top.index)]
-            assert sub.groupby(["model", "layer"]).ngroups == k_top
-            avg = sub.groupby(KEY + ["season", "y_int"], as_index=False)[P].mean()
-            out.append(avg.assign(model=name, layer="-"))
-    return pd.concat(out, ignore_index=True), pd.DataFrame(picks)
+            top = cands[cands.fold <= k].groupby(["model", "layer"]).val_log_loss.mean().nsmallest(k_top)
+            picks.append({"selection": name, "fold": k, "members": "; ".join(f"{m} {l}" for m, l in top.index),
+                          "mean_val_log_loss": top.mean()})
+            for src_, out in [(preds, out_t), (vals, out_v)]:
+                sub = src_[(src_.fold == k) & src_.set_index(["model", "layer"]).index.isin(top.index)]
+                assert sub.groupby(["model", "layer"]).ngroups == k_top
+                out.append(sub.groupby(KEY + ["season", "y_int"], as_index=False)[P].mean().assign(model=name, layer="-"))
+    return pd.concat(out_t, ignore_index=True), pd.concat(out_v, ignore_index=True), pd.DataFrame(picks)
 
 
 def summary(preds):
@@ -93,11 +118,12 @@ def summary(preds):
     return s.sort_values("log_loss").reset_index(drop=True)
 
 
-def bootstrap(preds, best):
+def bootstrap(preds):
     keyed = {k: g.sort_values(KEY) for k, g in preds.groupby(["model", "layer"])}
     ll = {k: per_match_logloss(g) for k, g in keyed.items()}
     n = len(next(iter(ll.values())))
     idx = np.random.default_rng(0).integers(0, n, size=(N_BOOT, n))
+    best = ("best_single", "-")
     rows = []
 
     def add(kind, a, b):
@@ -114,20 +140,21 @@ def bootstrap(preds, best):
         add("vs_strength", k, ("strength_baseline", "-"))
         if k != best:
             add("vs_best", k, best)
+    add("ensemble", ("ensemble_top5", "-"), ("ensemble_top3", "-"))
     for m in Q1_MODELS:
         for a, b, _ in INCREMENTS:
             add("layer_increment", (m, a), (m, b))
     return pd.DataFrame(rows)
 
 
-def fig_grid(sm, best):
+def fig_grid(sm):
     fig, ax = plt.subplots(figsize=(9.5, 4.8))
     ref = sm.set_index("model")
     for name, ls, col in [("frequency", (0, (1, 2)), MUTED), ("strength_baseline", (0, (5, 3)), MUTED),
-                          ("ensemble_top5", "-", BLUE), ("market", "-", INK2)]:
+                          ("best_single", (0, (2, 1)), INK), ("ensemble_top5", "-", BLUE), ("market", "-", INK2)]:
         v = ref.loc[name, "log_loss"]
         ax.axhline(v, color=col, lw=1.4 if name == "ensemble_top5" else 1.2, ls=ls)
-        ax.text(-0.35, v, f"{MODEL_LABEL[name]} {v:.4f}", va="top" if name == "ensemble_top5" else "bottom",
+        ax.text(-0.35, v, f"{MODEL_LABEL[name]} {v:.4f}", va="top" if name in ("ensemble_top5", "best_single") else "bottom",
                 ha="left", fontsize=7.5, color=col)
     x = np.arange(len(ALL_LAYERS))
     n = len(Q1_MODELS)
@@ -137,15 +164,12 @@ def fig_grid(sm, best):
         ax.plot(x[:3] + off, q.log_loss.iloc[:3], "o-", color=COLORS[m], ms=6, mec=SURFACE, mew=1.2,
                 label=MODEL_LABEL[m])
         ax.plot(x[3] + off, q.log_loss.iloc[3], "D", color=COLORS[m], ms=6, mec=SURFACE, mew=1.2)
-    b = sm[(sm.model == best[0]) & (sm.layer == best[1])].iloc[0]
-    ax.plot(ALL_LAYERS.index(best[1]) + (Q1_MODELS.index(best[0]) - (n - 1) / 2) * 0.06, b.log_loss, "o", ms=14,
-            mfc="none", mec=INK, mew=1.5, label="best single model on validation")
     ax.axvline(2.5, color=MUTED, lw=0.8, ls=(0, (2, 2)))
     ax.set_xticks(x, [LAYER_LABEL[l] + (" (ratings)" if l == "F1" else " (team only)" if l == "T" else "")
                       for l in ALL_LAYERS])
     ax.set_xlim(-0.4, 3.5)
     ax.set_ylabel("Log loss on 1,520 test matches (lower is better)")
-    ax.set_title("Q1: every model and feature set, with the top-5 ensemble")
+    ax.set_title("Q1: every model and feature set, with the models picked on validation")
     ax.legend(fontsize=7.5, ncol=2, loc="upper left", bbox_to_anchor=(1.01, 1))
     save(fig, "q1_logloss_grid.png")
 
@@ -176,33 +200,36 @@ def fig_increments(bs):
 def main():
     t0 = time.time()
     out = Parallel(n_jobs=len(FOLDS))(delayed(fit_fold)(f) for f in FOLDS)
-    preds = pd.concat([p for p, _ in out], ignore_index=True)
-    meta = pd.concat([m for _, m in out], ignore_index=True)
-    ens, picks = ensembles(preds, meta)
-    preds = pd.concat([preds, ens], ignore_index=True)
+    preds = pd.concat([o[0] for o in out], ignore_index=True)
+    vals = pd.concat([o[1] for o in out], ignore_index=True)
+    meta = pd.concat([o[2] for o in out], ignore_index=True)
+    keys = key_feature(pd.concat([o[3] for o in out], ignore_index=True))
+    sel_t, sel_v, picks = selected_models(preds, vals, meta)
+    preds = pd.concat([preds, sel_t], ignore_index=True).assign(segment="all")
+    vals = pd.concat([vals, sel_v], ignore_index=True).assign(segment="all")
     preds.to_parquet(PRED_PATH, index=False)
+    vals.to_parquet(VAL_PRED_PATH, index=False)
     meta.to_csv(TABLES / "q1_tuning.csv", index=False)
-    picks.to_csv(TABLES / "q1_ensemble_members.csv", index=False)
+    picks.to_csv(MEMBERS_PATH, index=False)
+    keys.to_csv(KEY_FEATURE_PATH, index=False)
 
-    val = best_by_validation(meta)
-    best = tuple(val.iloc[0][["model", "layer"]])
-    val.assign(chosen=lambda v: (v.model == best[0]) & (v.layer == best[1])).to_csv(BEST_PATH, index=False)
+    ranking = meta.groupby(["model", "layer"], as_index=False).val_log_loss.mean().sort_values("val_log_loss")
+    ranking.rename(columns={"val_log_loss": "mean_val_log_loss_all_folds"}).to_csv(BEST_PATH, index=False)
     sm = summary(preds)
     sm.to_csv(TABLES / "q1_summary.csv", index=False)
-    bs = bootstrap(preds, best)
+    bs = bootstrap(preds)
     bs.to_csv(TABLES / "q1_bootstrap.csv", index=False)
-    fig_grid(sm, best)
+    fig_grid(sm)
     fig_increments(bs)
 
     pd.set_option("display.width", 200)
     pd.set_option("display.max_colwidth", 100)
-    print("validation ranking:\n", val.head(10).round(4).to_string(index=False))
-    print(f"\nbest single model on validation: {best}; final Q1 model: {FINAL}")
-    print("\nensemble members:\n", picks.to_string(index=False))
+    print("picked on validation (folds 1..k):\n", picks.to_string(index=False))
+    print("\nkey feature (one-feature logits, folds 1..k):\n",
+          keys[keys["rank"] <= 3].round(4).to_string(index=False))
     print("\ntest summary:\n", sm.round(4).to_string(index=False))
-    keep = bs.kind.isin(["vs_market", "vs_best"]) & bs.a.str.startswith(("ensemble", "deep_mlp"))
-    print("\nensembles and the deeper network:\n", bs[keep].round(4).to_string(index=False))
-    print("\nlayer increments:\n", bs[bs.kind == "layer_increment"].round(4).to_string(index=False))
+    keep = bs.kind.isin(["vs_market", "vs_best", "ensemble"]) & bs.a.str.startswith(("ensemble", "best_single"))
+    print("\nselected models:\n", bs[keep].round(4).to_string(index=False))
     print(f"\ndone in {time.time() - t0:.0f}s")
 
 

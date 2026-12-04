@@ -25,10 +25,11 @@ import pandas as pd
 import xgboost as xgb
 from scipy.optimize import minimize
 
-from src.clustering import SEGMENTS_PATH, TABLES, wilson
+from src.clustering import wilson
 from src.cluster_figures import AQUA, BLUE, INK, INK2, MUTED, ORANGE, SURFACE, save
-from src.config import FEATURES_PATH, FOLDS, MARKET_PATH
+from src.config import FEATURES_PATH, FOLDS, MARKET_PATH, TABLES
 from src.features import F3_COLS
+from src.modeling import fold_splits
 from src.q1_global import FINAL, PRED_PATH as Q1_PRED
 
 KEY = ["fold", "match_api_id"]
@@ -48,7 +49,7 @@ def load():
     mk.columns = ["match_api_id"] + M
     f = pd.read_parquet(FEATURES_PATH)
     f["any_promoted"] = ((f.home_promoted + f.away_promoted) > 0).astype(int)
-    seg = pd.read_parquet(SEGMENTS_PATH)[["fold", "match_api_id", "split"]]
+    seg = fold_splits()[["fold", "match_api_id", "split"]]
     cols = ["match_api_id", "season", "stage", "y_int", "abs_gd38_diff", "abs_xi_rating_diff", "any_promoted"]
     d = ens.merge(mk, on="match_api_id").merge(f[cols + [c for c in F3_COLS if c not in cols]], on="match_api_id")
     assert len(d) == 1520
