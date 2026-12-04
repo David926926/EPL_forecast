@@ -1,0 +1,9 @@
+ensemble,fold,members
+ensemble_top3,1,mlp F2; xgboost F2; lightgbm F2
+ensemble_top3,2,mlp F2; xgboost F2; lightgbm F2
+ensemble_top3,3,mlp F2; xgboost F2; random_forest F2
+ensemble_top3,4,mlp F2; xgboost F2; random_forest F2
+ensemble_top5,1,mlp F2; xgboost F2; lightgbm F2; logit F2; logit F3
+ensemble_top5,2,mlp F2; xgboost F2; lightgbm F2; logit F2; deep_mlp F2
+ensemble_top5,3,mlp F2; xgboost F2; random_forest F2; logit F2; random_forest T
+ensemble_top5,4,mlp F2; xgboost F2; random_forest F2; random_forest F3; mlp T

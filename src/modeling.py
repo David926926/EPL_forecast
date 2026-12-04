@@ -174,7 +174,26 @@ class XGB:
         return self.m.predict_proba(X)
 
 
-MODELS = {"logit": LR, "cart": CART, "random_forest": RF, "lightgbm": LGBM, "xgboost": XGB, "mlp": MLP}
+class DeepMLP:
+    """Deeper neural network for Q1: two hidden layers (32, 16), ReLU, L2 weight decay tuned on val;
+    lbfgs; probabilities averaged over 5 seeds (same reasons as MLP above)."""
+    name = "deep_mlp"
+    grid = [{"alpha": a} for a in [1.0, 3.0, 10.0, 30.0, 100.0]]
+
+    def fit(self, X, y, w, p, X_val=None, y_val=None):
+        self.ms = []
+        for s in range(5):
+            m = make_pipeline(_scaler(X.columns), MLPClassifier((32, 16), alpha=p["alpha"], solver="lbfgs",
+                                                                  max_iter=3000, random_state=s))
+            self.ms.append(m.fit(X, y))
+        return self
+
+    def predict_proba(self, X):
+        return np.mean([m.predict_proba(X) for m in self.ms], axis=0)
+
+
+MODELS = {"logit": LR, "cart": CART, "random_forest": RF, "lightgbm": LGBM, "xgboost": XGB, "mlp": MLP,
+          "deep_mlp": DeepMLP}
 
 
 # ------------------------------------------------------------------ one run
