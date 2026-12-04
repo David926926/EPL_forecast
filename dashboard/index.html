@@ -332,7 +332,7 @@ window.dash = (() => {
           </table>
         </div>
       </div>
-      <p class="cap">Change in log loss against the best single model on validation; negative is better. Members are picked on validation seasons before each test season. The top-5 ensemble was fixed in advance as our final model, used in the match centre and in Questions 2 and 3.</p>
+      <p class="cap">Change in log loss against the best single model on validation; negative is better. Members are picked on validation seasons before each test season. The top-5 ensemble is our final model, used in the match centre and in Questions 2 and 3.</p>
     </div>
     <div class="card">
       <h3>What each feature layer adds, for every model</h3>
@@ -619,7 +619,7 @@ const Q1_MODELS = ['logit_T', 'random_forest_T', 'lightgbm_T', 'xgboost_T', 'mlp
 const Q1_FEATS = [['mlp_F1', 'Ratings only'], ['mlp_F2', 'Ratings + team'], ['mlp_F3', 'Ratings + team + form'],
   ['mlp_T', 'Team only'], ['strength_baseline_base', 'Goal-difference gap only (logistic regression)']];
 // Q1 step 3: from one model to an ensemble
-const Q1_ENS = [['mlp_F2', 'Best single model on validation (neural network, ratings + team)'],
+const Q1_ENS = [['best_single_base', 'Best single model on validation (neural network, ratings + team)'],
   ['ensemble_top3_base', 'Ensemble of top 3 models'], ['ensemble_top5_base', 'Ensemble of top 5 models · final model'],
   ['market_base', 'Betting market (reference)']];
 const q1Bars = (el, rows, items, best) => EPL.bars(el, items.map(([id, label]) => {
