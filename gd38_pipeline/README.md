@@ -8,10 +8,12 @@ What it does:
 2. Unsupervised: a 3-component Gaussian mixture on the absolute goal-difference gap only. Match results are not used. Each match keeps a soft membership.
 3. Ensemble: mix the global model with the three group models. The mix weight is chosen on the validation season.
 
+The match data is in `gd38_pipeline/seasons/`: eight files, 3,040 Premier League matches from 2008/09 to 2015/16 (football-data.co.uk). 2008/09 is only used to build the pre-match history. Training starts in 2009/10. The test set is 2012/13–2015/16, 1,520 matches, the same split as the original project. These files do not include player ratings.
+
 The published top-5 ensemble is only used as a comparison. Its predictions are read from `dashboard/data.js` and are not refit.
 
 ```bash
 python gd38_pipeline/run.py
 ```
 
-`dashboard/data.js` only contains the 1,520 matches from 2012/13–2015/16. Earlier seasons were not uploaded, so this run trains on 2012/13–2013/14 and tests on 2014/15–2015/16. Outputs are written in this folder.
+Outputs are written in this folder.

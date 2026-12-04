@@ -1,17 +1,15 @@
-"""用 GitHub 上 restructure/q1-q2 分支的 dashboard/data.js 做三步。
+"""3040 场英超（2008/09–2015/16）上的三步。
 
-这份文件只有 2012/13–2015/16 的 1,520 场测试比赛，没有更早的训练集。
-所以回测只能落在这四个赛季里面：
+比赛来自 football-data.co.uk 的八个赛季，每个赛季 380 场。
+2008/09 只用来攒近 38 场和近 5 场，不进训练、也不进测试。
+这和仓库原来的切分一样：训练从 2009/10 开始，测试是 2012/13–2015/16 的 1,520 场。
 
-  折 1  训练 2012/13，验证 2013/14，测试 2014/15
-  折 2  训练 2012/13–2013/14，验证 2014/15，测试 2015/16
-
-1. 监督：全部比赛上比较特征，验证集不分组。
-2. 无监督：只用 |净胜球差| 做 GMM，拟合时不看胜平负。
-3. 集成：用隶属度把全局模型和各组模型加在一起，λ 在验证集上选。
+评分要 Kaggle 的 database.sqlite，这份公开数据里没有，所以特征里不含评分。
+仓库里原来的 top-5 预测从 dashboard/data.js 读出来，只做对比，不重训。
 """
 
 import json
+import warnings
 from pathlib import Path
 
 import matplotlib
@@ -26,33 +24,72 @@ from sklearn.metrics import silhouette_score
 from sklearn.mixture import GaussianMixture
 from sklearn.preprocessing import StandardScaler
 
+warnings.filterwarnings("ignore", category=RuntimeWarning)
+
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent
+RAW = ROOT / "seasons"
 FIG = ROOT / "figures"
 TAB = ROOT / "tables"
 FIG.mkdir(exist_ok=True)
 TAB.mkdir(exist_ok=True)
-
 DATA_JS = REPO / "dashboard" / "data.js"
+
+SEASONS = [f"{y}/{str(y + 1)[-2:]}" for y in range(2008, 2016)]
+FILES = {
+    "2008/09": "E0_0809.csv",
+    "2009/10": "E0_0910.csv",
+    "2010/11": "E0_1011.csv",
+    "2011/12": "E0_1112.csv",
+    "2012/13": "E0_1213.csv",
+    "2013/14": "E0_1314.csv",
+    "2014/15": "E0_1415.csv",
+    "2015/16": "E0_1516.csv",
+}
 FOLDS = [
-    {"fold": 1, "train": ["2012/13"], "val": "2013/14", "test": "2014/15"},
-    {"fold": 2, "train": ["2012/13", "2013/14"], "val": "2014/15", "test": "2015/16"},
+    {"fold": 1, "train": ["2009/10", "2010/11"], "val": "2011/12", "test": "2012/13"},
+    {"fold": 2, "train": ["2009/10", "2010/11", "2011/12"], "val": "2012/13", "test": "2013/14"},
+    {"fold": 3, "train": ["2009/10", "2010/11", "2011/12", "2012/13"], "val": "2013/14", "test": "2014/15"},
+    {"fold": 4, "train": ["2009/10", "2010/11", "2011/12", "2012/13", "2013/14"], "val": "2014/15", "test": "2015/16"},
 ]
+PROMOTED_2008 = {"West Brom", "Stoke", "Hull"}
+BOOKS = ["B365", "BW", "IW", "LB", "WH", "VC"]
+FULL_NAME = {
+    "Birmingham": "Birmingham City",
+    "Blackburn": "Blackburn Rovers",
+    "Bolton": "Bolton Wanderers",
+    "Cardiff": "Cardiff City",
+    "Hull": "Hull City",
+    "Leicester": "Leicester City",
+    "Man City": "Manchester City",
+    "Man United": "Manchester United",
+    "Newcastle": "Newcastle United",
+    "Norwich": "Norwich City",
+    "QPR": "Queens Park Rangers",
+    "Stoke": "Stoke City",
+    "Swansea": "Swansea City",
+    "Tottenham": "Tottenham Hotspur",
+    "West Brom": "West Bromwich Albion",
+    "West Ham": "West Ham United",
+    "Wigan": "Wigan Athletic",
+    "Wolves": "Wolverhampton Wanderers",
+}
 SEGMENTS = ["even", "middle", "lopsided"]
 SEG_NAME = {"even": "势均力敌", "middle": "中等差距", "lopsided": "一边倒"}
 FEATURE_SETS = {
-    "评分差": ["rating_diff"],
     "近5场积分差": ["form5_diff"],
     "射正差": ["sot38_diff"],
     "净胜球差": ["gd38_diff"],
     "净胜球差+射正差": ["gd38_diff", "sot38_diff"],
-    "净胜球差+评分差": ["gd38_diff", "rating_diff"],
-    "四项都用": ["gd38_diff", "sot38_diff", "form5_diff", "rating_diff"],
+    "净胜球差+近况": ["gd38_diff", "form5_diff"],
+    "三项都用": ["gd38_diff", "sot38_diff", "form5_diff"],
 }
 CS = [0.03, 0.1, 0.3, 1, 3, 10, 30]
 LAMBDAS = [0.0, 0.25, 0.5, 0.75, 1.0]
 EPS = 1e-15
 SEED = 0
+LONG_N = 38
+FORM_N = 5
 
 names = {f.name for f in font_manager.fontManager.ttflist}
 for cand in ["PingFang SC", "Arial Unicode MS", "Heiti TC", "Songti SC"]:
@@ -62,22 +99,139 @@ for cand in ["PingFang SC", "Arial Unicode MS", "Heiti TC", "Songti SC"]:
 plt.rcParams["axes.unicode_minus"] = False
 
 
-def load() -> pd.DataFrame:
+def load_matches():
+    frames = []
+    for season, name in FILES.items():
+        d = pd.read_csv(RAW / name)
+        d = d.dropna(subset=["HomeTeam", "AwayTeam", "FTR"]).copy()
+        d["season"] = season
+        d["date"] = pd.to_datetime(d["Date"], format="%d/%m/%y", errors="coerce").fillna(
+            pd.to_datetime(d["Date"], format="%d/%m/%Y", errors="coerce")
+        )
+        frames.append(d)
+    m = pd.concat(frames, ignore_index=True)
+    m = m.sort_values(["date", "HomeTeam", "AwayTeam"]).reset_index(drop=True)
+    m["match_id"] = np.arange(len(m))
+    m["y"] = m["FTR"].map({"H": 0, "D": 1, "A": 2})
+    assert len(m) == 3040, len(m)
+    assert m.groupby("season").size().eq(380).all()
+    return m
+
+
+def market_probs(m):
+    stack = []
+    for book in BOOKS:
+        cols = [f"{book}{o}" for o in "HDA"]
+        odds = m[cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+        ok = np.isfinite(odds).all(axis=1) & (odds > 1).all(axis=1)
+        inv = np.divide(1.0, odds, out=np.full_like(odds, np.nan), where=ok[:, None])
+        p = inv / inv.sum(axis=1, keepdims=True)
+        stack.append(p)
+    stack = np.stack(stack)
+    cons = np.nanmean(stack, axis=0)
+    cons = cons / cons.sum(axis=1, keepdims=True)
+    n_books = (~np.isnan(stack[:, :, 0])).sum(axis=0)
+    return cons, n_books
+
+
+def team_long(m):
+    parts = []
+    for side, opp, gf, ga, sot in [
+        ("home", "away", "FTHG", "FTAG", "HST"),
+        ("away", "home", "FTAG", "FTHG", "AST"),
+    ]:
+        parts.append(pd.DataFrame({
+            "match_id": m.match_id, "date": m.date, "season": m.season, "side": side,
+            "team": m["HomeTeam" if side == "home" else "AwayTeam"],
+            "gf": m[gf], "ga": m[ga], "sot": m[sot],
+        }))
+    t = pd.concat(parts, ignore_index=True)
+    t["pts"] = np.select([t.gf > t.ga, t.gf == t.ga], [3, 1], 0)
+    t["gd"] = t.gf - t.ga
+    si = {s: i for i, s in enumerate(SEASONS)}
+    t["si"] = t.season.map(si)
+    ts = t[["team", "si"]].drop_duplicates().sort_values(["team", "si"])
+    ts["prev_si"] = ts.groupby("team").si.shift(1)
+    ts["promoted"] = np.where(ts.si == 0, ts.team.isin(PROMOTED_2008), ts.prev_si != ts.si - 1).astype(int)
+    ts["stint"] = ((ts.prev_si.isna()) | (ts.prev_si != ts.si - 1)).astype(int).groupby(ts.team).cumsum()
+    t = t.merge(ts[["team", "si", "promoted", "stint"]], on=["team", "si"], how="left")
+    return t.sort_values(["team", "date", "match_id"]).reset_index(drop=True)
+
+
+def promoted_prior(t, stats):
+    first = t[t.promoted == 1]
+    per_season = first.groupby("season")[stats].agg(["sum", "count"])
+    prior = {}
+    for i, s in enumerate(SEASONS):
+        past = per_season.loc[per_season.index.isin(SEASONS[:i])]
+        prior[s] = {
+            c: (past[(c, "sum")].sum() / past[(c, "count")].sum()) if len(past) else np.nan
+            for c in stats
+        }
+    return prior
+
+
+def rolling_form(t, stats, n, prior, prefix):
+    g = t.groupby(["team", "stint"], sort=False)
+    out = pd.DataFrame(index=t.index)
+    for c in stats:
+        prev = g[c].shift(1)
+        roll_sum = prev.groupby([t.team, t.stint]).rolling(n, min_periods=1).sum().reset_index(level=[0, 1], drop=True)
+        roll_cnt = prev.groupby([t.team, t.stint]).rolling(n, min_periods=1).count().reset_index(level=[0, 1], drop=True)
+        roll_sum = roll_sum.reindex(t.index).fillna(0)
+        roll_cnt = roll_cnt.reindex(t.index).fillna(0)
+        p = t.season.map(lambda s, col=c: prior[s][col])
+        padded = (roll_sum + p * (n - roll_cnt)) / n
+        plain = roll_sum / roll_cnt.replace(0, np.nan)
+        out[f"{prefix}_{c}"] = np.where(p.notna(), padded, plain)
+    return out
+
+
+def build():
+    m = load_matches()
+    cons, n_books = market_probs(m)
+    f = m[["match_id", "season", "date", "HomeTeam", "AwayTeam", "y"]].copy()
+    f["home"] = f.HomeTeam.map(lambda x: FULL_NAME.get(x, x))
+    f["away"] = f.AwayTeam.map(lambda x: FULL_NAME.get(x, x))
+    f[["market_home", "market_draw", "market_away"]] = cons
+    f["n_books"] = n_books
+
+    t = team_long(m)
+    stats = ["pts", "gd", "sot"]
+    prior = promoted_prior(t, stats)
+    t = t.join(rolling_form(t, ["gd", "sot"], LONG_N, prior, "r38"))
+    t = t.join(rolling_form(t, ["pts"], FORM_N, prior, "form"))
+    wide = t.pivot(index="match_id", columns="side", values=["promoted", "r38_gd", "r38_sot", "form_pts"])
+    wide.columns = [f"{side}_{c}" for c, side in wide.columns]
+    f = f.merge(wide.reset_index(), on="match_id", how="left")
+    f["gd38_diff"] = f.home_r38_gd - f.away_r38_gd
+    f["sot38_diff"] = f.home_r38_sot - f.away_r38_sot
+    f["form5_diff"] = f.home_form_pts - f.away_form_pts
+    f["abs_gd38"] = f.gd38_diff.abs()
+    f["date_key"] = f.date.dt.strftime("%Y-%m-%d")
+    return f
+
+
+def attach_published(df):
     text = DATA_JS.read_text()
     data = json.loads(text[text.find("{"): text.rfind("}") + 1])
-    m = pd.DataFrame(data["matches"])
-    f = pd.DataFrame(data["team_form"])
-    df = m.merge(f, on="match_id")
-    df["y"] = df.result.map({"H": 0, "D": 1, "A": 2})
-    df["gd38_diff"] = df.home_gd38 - df.away_gd38
-    df["sot38_diff"] = df.home_sot38 - df.away_sot38
-    df["form5_diff"] = df.home_pts5 - df.away_pts5
-    df["rating_diff"] = df.home_rating - df.away_rating
-    df["abs_gd38"] = df.gd38_diff.abs()
-    df = df.dropna(subset=["y", "gd38_diff", "sot38_diff", "form5_diff", "rating_diff",
-                           "market_home", "model_home"]).reset_index(drop=True)
-    df.to_csv(ROOT / "matches_from_github.csv", index=False)
-    return df
+    pub = pd.DataFrame(data["matches"])[
+        ["date", "home", "away", "model_home", "model_draw", "model_away", "market_home", "market_draw", "market_away"]
+    ].rename(columns={
+        "market_home": "dash_market_home", "market_draw": "dash_market_draw", "market_away": "dash_market_away",
+    })
+    form = pd.DataFrame(data["team_form"])[["match_id", "home_gd38", "away_gd38", "home_sot38", "away_sot38", "home_pts5", "away_pts5"]]
+    ids = pd.DataFrame(data["matches"])[["match_id", "date", "home", "away"]]
+    form = ids.merge(form, on="match_id").drop(columns="match_id")
+    form["dash_gd38"] = form.home_gd38 - form.away_gd38
+    form["dash_sot38"] = form.home_sot38 - form.away_sot38
+    form["dash_form5"] = form.home_pts5 - form.away_pts5
+    out = df.merge(pub, left_on=["date_key", "home", "away"], right_on=["date", "home", "away"], how="left", suffixes=("", "_pub"))
+    out = out.merge(
+        form[["date", "home", "away", "dash_gd38", "dash_sot38", "dash_form5"]],
+        left_on=["date_key", "home", "away"], right_on=["date", "home", "away"], how="left", suffixes=("", "_f"),
+    )
+    return out
 
 
 def log_loss(P, y):
@@ -103,7 +257,7 @@ def aligned_proba(model, X):
 
 def fit_logit(X, y, C):
     scaler = StandardScaler().fit(X)
-    clf = LogisticRegression(C=C, max_iter=2000, solver="lbfgs", random_state=SEED)
+    clf = LogisticRegression(C=C, max_iter=4000, solver="lbfgs", random_state=SEED)
     clf.fit(scaler.transform(X), y)
     return scaler, clf
 
@@ -117,33 +271,46 @@ def tune_logit(Xtr, ytr, Xva, yva):
     best_C, best_loss = CS[0], np.inf
     for C in CS:
         loss = log_loss(predict_logit(fit_logit(Xtr, ytr, C), Xva), yva)
-        if loss < best_loss:
+        if np.isfinite(loss) and loss < best_loss:
             best_C, best_loss = C, loss
     return best_C, best_loss
 
 
 def gmm_membership(abs_gd, train_mask):
     x = abs_gd.reshape(-1, 1)
+    ok = np.isfinite(x[:, 0])
     mu, sd = float(x[train_mask].mean()), float(x[train_mask].std())
     sd = sd if sd > 0 else 1.0
     z = (x - mu) / sd
     gmm = GaussianMixture(n_components=3, n_init=20, random_state=SEED).fit(z[train_mask])
     order = np.argsort(gmm.means_.ravel())
-    resp = gmm.predict_proba(z)[:, order]
-    hard = resp.argmax(axis=1)
+    resp = np.full((len(x), 3), np.nan)
+    resp[ok] = gmm.predict_proba(z[ok])[:, order]
+    hard = np.full(len(x), -1)
+    hard[ok] = resp[ok].argmax(axis=1)
     sil = float(silhouette_score(z[train_mask], gmm.predict(z[train_mask])))
     return resp, hard, sil
 
 
 def run():
-    df = load()
-    y = df.y.to_numpy()
-    print(f"loaded {len(df)} matches from dashboard/data.js")
+    df = attach_published(build())
+    usable = df.season.ne("2008/09")
+    assert usable.sum() == 2660
+    assert df.loc[usable, ["gd38_diff", "sot38_diff", "form5_diff"]].isna().sum().sum() == 0
+    assert np.isfinite(df.loc[usable, ["market_home", "market_draw", "market_away"]]).all().all()
+    test = df.season.isin(["2012/13", "2013/14", "2014/15", "2015/16"])
+    matched = test & df.model_home.notna()
+    both = df.loc[test & df.dash_gd38.notna()]
+    print(f"matches {len(df)}; scored later {int(usable.sum())}; test {int(test.sum())}; joined to GitHub {int(matched.sum())}")
+    print(f"gd38 vs GitHub: corr {both.gd38_diff.corr(both.dash_gd38):.4f}  mae {np.mean(np.abs(both.gd38_diff - both.dash_gd38)):.4f}")
+    print(f"sot38 vs GitHub: corr {both.sot38_diff.corr(both.dash_sot38):.4f}  mae {np.mean(np.abs(both.sot38_diff - both.dash_sot38)):.4f}")
+    print(f"form5 vs GitHub: corr {both.form5_diff.corr(both.dash_form5):.4f}  mae {np.mean(np.abs(both.form5_diff - both.dash_form5)):.4f}")
+    print(f"market vs GitHub: mae {np.mean(np.abs(both.market_home - both.dash_market_home)):.4f}")
 
+    y = df.y.to_numpy()
     keys = ["frequency", "published_model", "market"] + list(FEATURE_SETS) + ["global", "hard", "soft", "blend"]
     pooled = {k: np.full((len(df), 3), np.nan) for k in keys}
     sup_rows, lam_rows, group_rows, sils = [], [], [], []
-    feature_val = {k: [] for k in FEATURE_SETS}
 
     for fold in FOLDS:
         tr = df.season.isin(fold["train"]).to_numpy()
@@ -152,12 +319,12 @@ def run():
         freq = np.bincount(y[tr | va], minlength=3) / (tr | va).sum()
         pooled["frequency"][te] = freq
         pooled["market"][te] = df.loc[te, ["market_home", "market_draw", "market_away"]].to_numpy()
-        pooled["published_model"][te] = df.loc[te, ["model_home", "model_draw", "model_away"]].to_numpy()
+        pub = df.loc[te, ["model_home", "model_draw", "model_away"]].to_numpy(dtype=float)
+        pooled["published_model"][te] = pub
 
         for fname, cols in FEATURE_SETS.items():
             X = df[cols].to_numpy()
             C, vloss = tune_logit(X[tr], y[tr], X[va], y[va])
-            feature_val[fname].append(vloss)
             P = predict_logit(fit_logit(X[tr | va], y[tr | va], C), X[te])
             pooled[fname][te] = P
             sup_rows.append({"fold": fold["fold"], "features": fname, "C": C,
@@ -196,29 +363,28 @@ def run():
             if msk.any():
                 p_hard_te[msk] = predict_logit(seg_refit[seg], Xg[te][msk])
         p_blend_te = (1 - best_l) * p_global_te + best_l * p_seg_te
-
         pooled["global"][te] = p_global_te
         pooled["soft"][te] = p_seg_te
         pooled["hard"][te] = p_hard_te
         pooled["blend"][te] = p_blend_te
-        lam_rows.append({"fold": fold["fold"], "lambda": best_l, "val_log_loss": best_v,
-                         "test_global": log_loss(p_global_te, y[te]),
-                         "test_blend": log_loss(p_blend_te, y[te]),
-                         "test_hard": log_loss(p_hard_te, y[te]),
-                         "test_soft": log_loss(p_seg_te, y[te])})
+        lam_rows.append({
+            "fold": fold["fold"], "test_season": fold["test"], "lambda": best_l,
+            "val_log_loss": best_v, "test_global": log_loss(p_global_te, y[te]),
+            "test_blend": log_loss(p_blend_te, y[te]), "test_hard": log_loss(p_hard_te, y[te]),
+            "n_train": int(tr.sum()), "n_val": int(va.sum()), "n_test": int(te.sum()),
+        })
         for k, seg in enumerate(SEGMENTS):
             msk = te & (hard == k)
             sub = df.loc[msk]
             group_rows.append({
                 "fold": fold["fold"], "segment": seg, "n": int(msk.sum()),
-                "draw_rate": float((sub.y == 1).mean()),
-                "home_rate": float((sub.y == 0).mean()),
-                "away_rate": float((sub.y == 2).mean()),
-                "mean_abs_gd": float(sub.abs_gd38.mean()),
+                "home_rate": float((sub.y == 0).mean()), "draw_rate": float((sub.y == 1).mean()),
+                "away_rate": float((sub.y == 2).mean()), "mean_abs_gd": float(sub.abs_gd38.mean()),
             })
-        print(f"fold {fold['fold']} λ={best_l} silhouette={sil:.3f}")
+        print(f"fold {fold['fold']} test {fold['test']} n_train {int(tr.sum())} λ={best_l} sil={sil:.3f} "
+              f"global {log_loss(p_global_te, y[te]):.4f} blend {log_loss(p_blend_te, y[te]):.4f}")
 
-    te_all = ~np.isnan(pooled["market"][:, 0])
+    te_all = df.season.isin([f["test"] for f in FOLDS]).to_numpy()
     y_te = y[te_all]
 
     def pooled_loss(key):
@@ -226,13 +392,12 @@ def run():
 
     labels = [
         ("frequency", "频率基准"),
-        ("评分差", "逻辑回归 · 评分差"),
         ("近5场积分差", "逻辑回归 · 近 5 场积分差"),
         ("射正差", "逻辑回归 · 射正差"),
         ("净胜球差", "逻辑回归 · 净胜球差"),
         ("净胜球差+射正差", "逻辑回归 · 净胜球差 + 射正差"),
-        ("净胜球差+评分差", "逻辑回归 · 净胜球差 + 评分差"),
-        ("四项都用", "逻辑回归 · 四项都用"),
+        ("净胜球差+近况", "逻辑回归 · 净胜球差 + 近况"),
+        ("三项都用", "逻辑回归 · 三项都用"),
         ("global", "全局模型（净胜球差）"),
         ("hard", "硬分组"),
         ("soft", "按隶属度加三组模型"),
@@ -254,7 +419,6 @@ def run():
     sil_df = pd.DataFrame(sils)
     sil_df.to_csv(TAB / "silhouette.csv", index=False)
     pd.DataFrame(group_rows).to_csv(TAB / "groups_by_fold.csv", index=False)
-
     val_choice = (pd.DataFrame(sup_rows).groupby("features", as_index=False)
                   .agg(mean_val_log_loss=("val_log_loss", "mean"), mean_test_log_loss=("test_log_loss", "mean"))
                   .sort_values("mean_val_log_loss"))
@@ -272,13 +436,13 @@ def run():
     comp = []
     for a, b, name in [
         ("净胜球差", "frequency", "净胜球 − 频率基准"),
-        ("净胜球差", "评分差", "净胜球 − 评分差"),
+        ("净胜球差", "射正差", "净胜球 − 射正差"),
         ("净胜球差", "近5场积分差", "净胜球 − 近况"),
-        ("四项都用", "净胜球差", "四项 − 只有净胜球"),
+        ("三项都用", "净胜球差", "三项 − 只有净胜球"),
         ("blend", "global", "集成 − 全局"),
         ("blend", "hard", "集成 − 硬分组"),
+        ("blend", "published_model", "集成 − 原模型"),
         ("blend", "market", "集成 − 市场"),
-        ("global", "market", "全局 − 市场"),
         ("published_model", "market", "原模型 − 市场"),
     ]:
         diff, lo, hi = boot(a, b)
@@ -297,8 +461,7 @@ def run():
         msk = te_all & (hard_all == k)
         sub = df.loc[msk]
         grp.append({
-            "name": SEG_NAME[seg], "n": int(msk.sum()),
-            "mean_abs_gd": float(sub.abs_gd38.mean()),
+            "name": SEG_NAME[seg], "n": int(msk.sum()), "mean_abs_gd": float(sub.abs_gd38.mean()),
             "home": float((sub.y == 0).mean()), "draw": float((sub.y == 1).mean()),
             "away": float((sub.y == 2).mean()),
             "market_log_loss": log_loss(pooled["market"][msk], sub.y),
@@ -307,15 +470,19 @@ def run():
         })
     grp_df = pd.DataFrame(grp)
     grp_df.to_csv(TAB / "groups_pooled.csv", index=False)
+    keep = ["season", "date_key", "home", "away", "y", "gd38_diff", "sot38_diff", "form5_diff",
+            "market_home", "market_draw", "market_away", "model_home", "model_draw", "model_away",
+            "dash_gd38", "dash_sot38", "dash_form5"]
+    df[keep].to_csv(ROOT / "matches_3040.csv", index=False)
     make_figures(df, pooled, te_all, summary_df, grp_df)
-    text = write_report(summary_df, comp_df, val_choice, grp_df, lam_df, sil_df, int(te_all.sum()))
+    text = write_report(summary_df, comp_df, val_choice, grp_df, lam_df, sil_df, int(te_all.sum()), both)
     print(text)
 
 
 def make_figures(df, pooled, te_all, summary_df, grp_df):
-    show = ["frequency", "评分差", "近5场积分差", "净胜球差", "四项都用", "global", "hard", "blend", "published_model", "market"]
+    show = ["frequency", "近5场积分差", "射正差", "净胜球差", "三项都用", "global", "hard", "blend", "published_model", "market"]
     sub = summary_df.set_index("key").loc[show]
-    fig, ax = plt.subplots(figsize=(8.4, 4.8))
+    fig, ax = plt.subplots(figsize=(8.6, 4.8))
     colors = []
     for k in show:
         if k in ("frequency", "market", "published_model"):
@@ -328,11 +495,11 @@ def make_figures(df, pooled, te_all, summary_df, grp_df):
     ax.set_yticks(np.arange(len(sub)), sub.method)
     ax.invert_yaxis()
     ax.set_xlabel("对数损失（越低越好）")
-    ax.set_title("测试赛季 2014/15 和 2015/16")
+    ax.set_title("测试 2012/13–2015/16，共 1,520 场")
     for i, v in enumerate(sub.log_loss):
         ax.text(v + 0.001, i, f"{v:.3f}", va="center", fontsize=8)
     span = sub.log_loss.max() - sub.log_loss.min()
-    ax.set_xlim(sub.log_loss.min() - 0.15 * span, sub.log_loss.max() + 0.25 * span)
+    ax.set_xlim(sub.log_loss.min() - 0.15 * span, sub.log_loss.max() + 0.28 * span)
     fig.tight_layout()
     fig.savefig(FIG / "logloss.png", dpi=140)
     plt.close()
@@ -377,18 +544,24 @@ def make_figures(df, pooled, te_all, summary_df, grp_df):
     plt.close()
 
 
-def write_report(summary_df, comp_df, val_choice, grp_df, lam_df, sil_df, n):
+def write_report(summary_df, comp_df, val_choice, grp_df, lam_df, sil_df, n, both):
     s = summary_df.set_index("key")
     c = comp_df.set_index("contrast")
+    sil_txt = "，".join(f"折 {int(r.fold)} 为 {r.silhouette:.2f}" for r in sil_df.itertuples())
     lines = [
-        "# 用 GitHub 上的比赛做的三步",
+        "# 用全部 3,040 场做的三步",
         "",
-        "数据在分支 `restructure/q1-q2` 的 `dashboard/data.js`。",
-        "里面是 2012/13–2015/16 的 1,520 场，带赛前净胜球、射正、近况和评分。",
-        "更早的训练集没有上传（`database.sqlite` 和 `data/` 在 .gitignore 里）。",
+        "八个赛季的原始文件在 `gd38_pipeline/seasons/`，来自 football-data.co.uk。",
+        "2008/09 到 2015/16，每个赛季 380 场，一共 3,040 场。",
+        "2008/09 只用来计算赛前的近 38 场和近 5 场，不拿来训练，也不拿来算成绩。",
+        "训练从 2009/10 开始，逐年往后扩。测试是 2012/13 到 2015/16，共 1,520 场。这和仓库原来的切分一样。",
+        "评分在 Kaggle 的 database.sqlite 里，这批公开赛程没有球员评分，所以没有评分这个特征。",
         "",
-        "所以这次的测试集是 **2014/15 和 2015/16**，共 **%d** 场。" % n,
-        "2012/13 和 2013/14 用来训练和验证。对数损失越低越好。",
+        f"和 GitHub 上 1,520 场对上了 {len(both)} 场。",
+        f"净胜球差相关系数 {both.gd38_diff.corr(both.dash_gd38):.3f}，平均绝对差 {np.mean(np.abs(both.gd38_diff - both.dash_gd38)):.3f}。",
+        f"射正差相关系数 {both.sot38_diff.corr(both.dash_sot38):.3f}。近 5 场积分差相关系数 {both.form5_diff.corr(both.dash_form5):.3f}。",
+        "",
+        f"测试集 **{n}** 场。对数损失越低越好。",
         "",
         "## 1. 监督",
         "",
@@ -404,7 +577,7 @@ def write_report(summary_df, comp_df, val_choice, grp_df, lam_df, sil_df, n):
         "## 2. 无监督",
         "",
         "只用 `|净胜球差|` 做三个成分的高斯混合，不看胜平负。",
-        f"轮廓系数：折 1 为 {sil_df.silhouette.iloc[0]:.2f}，折 2 为 {sil_df.silhouette.iloc[1]:.2f}。三组按差距能分开，靠边的比赛用隶属度，不硬切。",
+        f"轮廓系数：{sil_txt}。靠边的比赛用隶属度，不硬切。",
         "",
         "| 组 | 场次 | 平均绝对净胜球差 | 主胜 | 平局 | 客胜 |",
         "|---|---|---|---|---|---|",
@@ -417,11 +590,13 @@ def write_report(summary_df, comp_df, val_choice, grp_df, lam_df, sil_df, n):
         "",
         "最终概率 = (1 − λ) × 全局模型 + λ × 三组模型按隶属度加权。λ 在验证集上选。",
         "",
-        "| 折 | λ | 测试：全局 | 测试：集成 |",
-        "|---|---|---|---|",
+        "| 折 | 测试赛季 | 训练场次 | λ | 测试：全局 | 测试：集成 |",
+        "|---|---|---|---|---|---|",
     ]
     for _, r in lam_df.iterrows():
-        lines.append(f"| {int(r['fold'])} | {r['lambda']:.2f} | {r.test_global:.4f} | {r.test_blend:.4f} |")
+        lines.append(
+            f"| {int(r['fold'])} | {r.test_season} | {int(r.n_train)} | {r['lambda']:.2f} | {r.test_global:.4f} | {r.test_blend:.4f} |"
+        )
     lines += [
         "",
         "## 放在一起",
@@ -429,11 +604,11 @@ def write_report(summary_df, comp_df, val_choice, grp_df, lam_df, sil_df, n):
         "| 方法 | 对数损失 | 补上到市场的比例 |",
         "|---|---|---|",
     ]
-    for key in ["frequency", "评分差", "近5场积分差", "射正差", "净胜球差", "四项都用",
+    for key in ["frequency", "近5场积分差", "射正差", "净胜球差", "三项都用",
                 "hard", "global", "blend", "published_model", "market"]:
         r = s.loc[key]
         lines.append(f"| {r.method} | {r.log_loss:.4f} | {r.gap_closed:.0%} |")
-    lines += ["", "配对 bootstrap，95% 区间：", ""]
+    lines += ["", "配对 bootstrap，95% 区间，1,520 场测试：", ""]
     for name, r in c.iterrows():
         flag = "区间不含 0" if r.significant else "区间含 0"
         lines.append(f"- {name}：{r['diff']:+.4f} [{r.ci_lo:+.4f}, {r.ci_hi:+.4f}]（{flag}）")
