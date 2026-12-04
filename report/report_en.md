@@ -5,6 +5,26 @@
 
 ---
 
+## The Storyline
+
+We start from one question: **how much of a football match can be predicted before kickoff from public data, and how close can we get to the bookmakers?** Each answer leads to the next question.
+
+**Step 1. Predict (Question 1).** We train seven models on four feature sets using every match, and pick models only on validation seasons. The best forecast, an average of five models, closes 89% of the gap between a naive frequency forecast and the betting market. The comparison also shows which information matters: almost all of the signal is in one variable, the gap in goal difference per match over the last 38 matches. We call it the key feature.
+
+**Step 2. Group (Question 2).** If one variable, the strength gap, drives the forecast, then close matches and lopsided matches may be different problems. We group matches on the key feature with an unsupervised Gaussian mixture and ask two things. Are some groups much harder to predict? Yes: evenly matched games are almost unpredictable even for the market, while lopsided games are largely predictable. Do the groups need their own models? No: the groups are cut points on one continuous variable rather than natural clusters, and group models make the final model worse.
+
+**Step 3. Compare with the market (Question 3).** Even the best model trails the market. We ask where the shortfall is and whether our model knows anything the market does not. The whole shortfall appears after round 10, consistent with injury, lineup and form news that the market uses and our data lacks. Our model adds nothing to the market, and both share one blind spot when pricing draws.
+
+| | Question | Method | Answer |
+|---|---|---|---|
+| Q1 | How well can we predict, and what matters? | 7 models × 4 feature sets, ensembles, rolling backtest | 89% of the gap closed; the goal difference gap carries the signal |
+| Q2 | Do close and lopsided matches differ, and do they need their own models? | Gaussian mixture on the key feature; group models vs one global model | Predictability rises steeply with the gap; group models do not help |
+| Q3 | Where and why do we trail the market? | Gap by match trait, stacking, disagreement, SHAP, calibration | The shortfall comes after round 10; our model adds nothing to the market |
+
+**Why this order.** An earlier version clustered first, on three gap variables chosen by hand, and then modelled each group. The grouping rested on an assumption, and the weakest result (no natural clusters) came first. Predicting first lets the data choose the grouping variable. Every choice, the key feature included, is made on validation seasons before the test season, so the grouping never uses test results.
+
+---
+
 ## 1. Background and Research Questions
 
 Football matches differ in how predictable they are. When a strong team meets a weak one, the outcome is usually fairly certain; when two closely matched teams meet, a home win, a draw and an away win are all plausible. This project first builds the best forecast it can from pre-match data, then uses what that forecast learned to group matches and study how predictability varies, and finally compares the forecast with the betting market.
@@ -22,8 +42,6 @@ Football matches differ in how predictable they are. When a strong team meets a 
 1. **How well can pre-match data predict match outcomes, and which information matters?** All models are trained on every match.
 2. **Do matches with different strength gaps behave differently, and do they need their own models?** Matches are grouped by unsupervised learning on the key feature found in Question 1.
 3. **Where and why does our model fall short of the bookmakers?**
-
-**Why this order.** An earlier version of the project clustered matches first, on three strength-gap variables chosen in advance, and then modelled each group. That made the grouping rest on an assumption (that the strength gap matters most) and put the weakest result, the absence of natural clusters, first. Here the grouping variable is chosen by Question 1 on validation data, so it comes from the data, and every selection is made before the test season is touched.
 
 ---
 
@@ -269,7 +287,7 @@ Before grouping, we check how the size of the strength gap relates to outcomes.
 **What the figure shows**: the fold-4 training matches (histogram), the three fitted components and their sum. Dotted lines are the group boundaries.
 
 **Findings**:
-- The groups are contiguous intervals of the gap in every fold, with boundaries at about **0.60 and 1.35 goals per match**. In fold 4 the components are centred at 0.29, 0.92 and 1.66, holding 48%, 35% and 17% of training matches.
+- The groups are contiguous intervals of the gap in every fold, with boundaries at about **0.60 and 1.36 goals per match**. In fold 4 the components are centred at 0.29, 0.92 and 1.66, holding 48%, 35% and 17% of training matches.
 - **The groups are stable**: refitting with ten random seeds leaves 98–99% of matches in the same group.
 
 ![BIC and silhouette](../figures/cluster_model_selection.png)
@@ -339,19 +357,21 @@ The final model gets the same treatment: under each way, the average of the fold
 
 ### 5.4 What makes a single match hard?
 
+**Why five bins here, after three groups above.** The three groups come from the mixture and are the ones used for modelling in 5.3. They are unequal in size: the lopsided group has only 210 test matches. To describe how predictability changes along the gap, and to compare the market and our model at each step, we also split matches into five bins of roughly equal size (quintiles of the gap, with cut points from each fold's training and validation seasons). Each bin then holds about 300 test matches. Both splits show the same gradient. Question 3 uses the same five bins.
+
 For each match, difficulty = the forecaster's log loss minus the frequency baseline's (below zero means the forecast helped on that match). A linear regression puts eight pre-match traits in at once, so each is judged with the others held fixed.
 
 ![Hard matches](../figures/q2_hard_matches.png)
 
 **What the figure shows**: left, skill of the market and the final model by strength-gap quintile (cut points from each fold's training and validation seasons); right, the regression coefficients with bootstrap intervals.
 
-| Strength gap (quintile) | Draw rate | Market vs baseline | Our model vs baseline |
+| Strength gap bin (quintile) | Draw rate | Market vs baseline | Our model vs baseline |
 |---|---|---|---|
-| Q1 (closest teams) | 33% | +0.9% | −0.2% |
-| Q2 | 26% | +0.6% | +0.2% |
-| Q3 | 29% | +5.2% | +4.2% |
-| Q4 | 21% | +17.1% | +15.7% |
-| Q5 (widest gap) | 17% | +23.9% | +22.7% |
+| Bin 1 (closest teams) | 33% | +0.9% | −0.2% |
+| Bin 2 | 26% | +0.6% | +0.2% |
+| Bin 3 | 29% | +5.2% | +4.2% |
+| Bin 4 | 21% | +17.1% | +15.7% |
+| Bin 5 (widest gap) | 17% | +23.9% | +22.7% |
 
 **Findings**:
 - **The strength gap is the one clear factor.** A larger gap makes a match significantly easier for both the market (−0.082 per standard deviation [−0.113, −0.052]) and our model (−0.075 [−0.101, −0.049]).
@@ -365,7 +385,7 @@ For each match, difficulty = the forecaster's log loss minus the frequency basel
 
 ## 6. Question 3: Where and Why Do We Fall Short of the Bookmakers?
 
-All analyses use the final model and the market on the 1,520 test matches.
+All analyses use the final model and the market on the 1,520 test matches. Where matches are split by strength gap, we use the five bins of roughly equal size from Section 5.4, so that every bin has enough matches for a paired comparison.
 
 ![Model vs market](../figures/q3_vs_market.png)
 

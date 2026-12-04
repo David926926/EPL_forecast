@@ -56,7 +56,7 @@ All 1,520 test matches:
 
 ### Question 2: do close and lopsided matches need their own models?
 
-We fit a Gaussian mixture with three components to the absolute goal difference gap, on each fold's training seasons. It splits matches at about 0.6 and 1.35 goals per match, and each match keeps its probability of belonging to each group.
+We fit a Gaussian mixture with three components to the absolute goal difference gap, on each fold's training seasons. It splits matches at about 0.6 and 1.36 goals per match, and each match keeps its probability of belonging to each group.
 
 | Group | Test matches | Draw rate | Market vs group baseline | Our model vs group baseline | Gap closed |
 |---|---|---|---|---|---|

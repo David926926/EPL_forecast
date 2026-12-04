@@ -59,11 +59,36 @@ dump("q1_ensemble.json", [{"id": r.a.split(" ")[0], "method": MODEL[r.a.split(" 
                            "verdict": "Better" if r.ci_hi < 0 else ("Worse" if r.ci_lo > 0 else "No clear change")}
                           for r in e.itertuples()], "report/tables/q1_bootstrap.csv (vs best single model)")
 
-# Q2
+# Q2: three groups from the mixture on the key feature, and group models vs one global model
+GROUP = {"all": "All matches", "even": "Even", "middle": "Middle", "lopsided": "Lopsided"}
+pr = pd.read_csv(T / "q2_groups_predictability.csv")
+pr["label"] = pr.segment.map(GROUP)
+dump("q2_groups.json", pr[["segment", "label", "n", "draw_rate", "skill_market", "skill_market_lo", "skill_market_hi",
+                           "skill_model", "skill_model_lo", "skill_model_hi", "gap_closed_model"]].round(4),
+     "report/tables/q2_groups_predictability.csv")
+fs = pd.read_csv(T / "cluster_fold_specs.csv")
+dump("q2_cuts.json", [{"cut_1": round(fs.cut_1.mean(), 2), "cut_2": round(fs.cut_2.mean(), 2)}], "report/tables/cluster_fold_specs.csv")
+WAY = {"global": "One global model", "hard": "Own group's model", "soft": "Group models weighted by membership",
+       "blend": "Even mix of global and group models", "tuned": "Mix with weight tuned on validation"}
+su = pd.read_csv(T / "q2_groups_summary.csv")
+su = su[(su.model == "ensemble_top5") & su.regime.isin(WAY)][["regime", "segment", "n", "log_loss"]]
+bs = pd.read_csv(T / "q2_groups_bootstrap.csv")
+bs = bs[(bs.model == "ensemble_top5") & (bs.b == "global")].rename(columns={"a": "regime"})[["regime", "segment", "diff", "ci_lo", "ci_hi"]]
+rg = su.merge(bs, on=["regime", "segment"], how="left")
+rg["id"] = rg.regime + "_" + rg.segment
+rg["way"] = rg.regime.map(WAY)
+rg["group"] = rg.segment.map(GROUP)
+rg["verdict"] = ["" if pd.isna(lo) else "Worse" if lo > 0 else ("Better" if hi < 0 else "No clear change")
+                 for lo, hi in zip(rg.ci_lo, rg.ci_hi)]
+dump("q2_regimes.json", rg[["id", "regime", "way", "segment", "group", "n", "log_loss", "diff", "ci_lo", "ci_hi", "verdict"]].round(4),
+     "report/tables/q2_groups_summary.csv, q2_groups_bootstrap.csv (final model vs global)")
+
+# Q2: finer detail, five bins of the strength gap (quintiles) and other traits
 sk = pd.read_csv(T / "q2_skill_by_group.csv")
 cols = ["group", "matches", "draw", "skill_market", "skill_market_lo", "skill_market_hi", "skill_model", "skill_model_lo", "skill_model_hi"]
 q = sk[sk.trait == "strength gap"][cols].copy()
-q["label"] = q.group.str.replace("Gap ", "") .map({"Q1": "Q1 · closest", "Q2": "Q2", "Q3": "Q3", "Q4": "Q4", "Q5": "Q5 · widest"})
+BIN = {"Gap Q1": "Gap bin 1 · closest", "Gap Q2": "Gap bin 2", "Gap Q3": "Gap bin 3", "Gap Q4": "Gap bin 4", "Gap Q5": "Gap bin 5 · widest"}
+q["label"] = q.group.map(BIN)
 dump("q2_quintiles.json", q.round(4), "report/tables/q2_skill_by_group.csv")
 dump("q2_traits.json", sk[sk.trait != "strength gap"][["trait"] + cols].round(4), "report/tables/q2_skill_by_group.csv")
 reg = pd.read_csv(T / "q2_regression.csv")
@@ -74,6 +99,7 @@ dump("q2_regression.json", reg[["id", "forecaster", "trait", "label", "effect", 
 # Q3
 g = pd.read_csv(T / "q3_gap.csv")
 g["id"] = (g.trait + "_" + g.group).str.replace(" ", "_")
+g["group"] = g.group.replace(BIN)  # "Gap Q1" reads like Question 1
 g["verdict"] = ["Market better" if lo > 0 else ("Model better" if hi < 0 else "No clear difference") for lo, hi in zip(g.ci_lo, g.ci_hi)]
 dump("q3_gap.json", g[["id", "trait", "group", "matches", "ll_model", "ll_market", "gap", "ci_lo", "ci_hi", "verdict"]].round(4),
      "report/tables/q3_gap.csv")
@@ -111,22 +137,10 @@ d = ens.merge(seg, on=["fold", "match_api_id"]).merge(mt, on="match_api_id").mer
 assert len(d) == 1520
 d = d.sort_values(["date", "match_api_id"])
 d["season"] = d.season.str.replace(r"^(\d{4})/\d{2}(\d{2})$", r"\1/\2", regex=True)
-# strength-gap quintile, as in Q2 (cut points from each fold's train + val seasons)
-segall = pd.read_parquet(P / "segments.parquet")[["fold", "match_api_id", "split"]]
-gap = pd.read_parquet(P / "features.parquet")[["match_api_id", "abs_gd38_diff"]]
-allf = segall.merge(gap, on="match_api_id")
-d = d.merge(gap, on="match_api_id")
-d["gap_q"] = 0
-for k in sorted(d.fold.unique()):
-    h = allf[(allf.fold == k) & allf.split.isin(["train", "val"])]
-    cuts = h.abs_gd38_diff.quantile([0.2, 0.4, 0.6, 0.8]).to_numpy()
-    m = d.fold == k
-    d.loc[m, "gap_q"] = np.searchsorted(cuts, d.loc[m, "abs_gd38_diff"].to_numpy(), side="right") + 1
-GAP = {1: "Very close (gap Q1)", 2: "Close (gap Q2)", 3: "Middle (gap Q3)", 4: "Clear favourite (gap Q4)", 5: "Big favourite (gap Q5)"}
 out = pd.DataFrame({
     "match_id": d.match_api_id.astype(str), "season": d.season, "date": pd.to_datetime(d.date).dt.strftime("%Y-%m-%d"),
     "home": d.home_team, "away": d.away_team, "score": d.home_team_goal.astype(str) + "–" + d.away_team_goal.astype(str),
-    "result": d.y, "group": d.gap_q.map(GAP),
+    "result": d.y, "group": d.segment.map(GROUP),
     "model_home": d.p_H.round(3), "model_draw": d.p_D.round(3), "model_away": d.p_A.round(3),
     "market_home": d.p_mkt_H.round(3), "market_draw": d.p_mkt_D.round(3), "market_away": d.p_mkt_A.round(3)})
 dump("matches.json", out, "data/processed/q1_predictions.parquet (ensemble_top5), segments, matches, market")

@@ -271,8 +271,8 @@ window.dash = (() => {
     </a>
     <a class="q-card" href="#q2">
       <span class="q-num">Question 2</span>
-      <span class="q-text">Which matches are hardest to predict?</span>
-      <span class="cap">Eight pre-match traits in one regression.</span>
+      <span class="q-text">Do close and lopsided matches need their own models?</span>
+      <span class="cap">Clustering on the strength gap, then group models against one global model.</span>
     </a>
     <a class="q-card" href="#q3">
       <span class="q-num">Question 3</span>
@@ -352,22 +352,48 @@ window.dash = (() => {
 
   <section id="q2">
     <div class="eyebrow">Question 2</div>
-    <h2>Which matches are hardest to predict?</h2>
-    <div class="card" id="q2-gap">
-      <h3>The closer the two teams, the harder the match</h3>
-      <div class="bars dash-skeleton" data-draw="q2-quint" data-source="q2_quintiles" role="img" aria-label="Our model's improvement over each strength-gap group's usual outcome shares"></div>
-      <p class="cap">Matches split into five equal groups by the gap between the two teams (goal difference over the last 38 matches). Bars show how much our model improves on that group's usual outcome shares. In the closest group it improves by <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_model" data-where="group=Gap Q1">—</span>; in the widest by <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_model" data-where="group=Gap Q5">—</span>. In the closest 40% of matches even the bookmakers improve on the baseline by less than 1% (<span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_market" data-where="group=Gap Q1">—</span> and <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_market" data-where="group=Gap Q2">—</span>).</p>
+    <h2>Do close and lopsided matches need their own models?</h2>
+    <p class="muted">Question 1 found that the goal difference gap over the last 38 matches is the most useful single feature. We cluster matches on the size of that gap (a Gaussian mixture fit on training seasons only) into three groups, split at about <span class="fig dash-skeleton" data-draw="num" data-fmt="dec2" data-source="q2_cuts" data-field="cut_1" data-row="0">—</span> and <span class="fig dash-skeleton" data-draw="num" data-fmt="dec2" data-source="q2_cuts" data-field="cut_2" data-row="0">—</span> goals per match.</p>
+    <div class="card" id="q2-groups">
+      <h3>How predictable is each group?</h3>
+      <div class="legend"><span><i class="sw" data-sw="1"></i>Betting market</span><span><i class="sw" data-sw="0"></i>Our model</span></div>
+      <div class="bars dash-skeleton" data-draw="q2-groups" data-source="q2_groups" role="img" aria-label="Improvement of the market and our model over each group's past outcome shares"></div>
+      <p class="cap">Bars show how much each forecast improves on the group's own past outcome shares. In even matches even the bookmakers improve by only <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_groups" data-field="skill_market" data-where="segment=even">—</span>. In lopsided matches they improve by <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_groups" data-field="skill_market" data-where="segment=lopsided">—</span>, and our model is almost as good (<span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_groups" data-field="skill_model" data-where="segment=lopsided">—</span>).</p>
     </div>
-    <p class="muted">Next, a regression checks whether the strength gap still stands out once other traits are held fixed. For each match, difficulty is how much a forecast's log loss differs from simply using past outcome shares.</p>
     <div class="two">
+      <div class="card" id="q2-regimes">
+        <h3>Do group models help our final model?</h3>
+        <div class="ci-plot dash-skeleton" style="min-height: 0" data-draw="q2-regimes" data-source="q2_regimes" role="img" aria-label="Change in log loss from using group models, against one global model, with 95% intervals"></div>
+        <p class="cap">Change in log loss on all test matches against one global model trained on every match, with 95% intervals. Right of zero is worse; filled means significant. Every way of using group models is worse, for example <span class="fig dash-skeleton" data-draw="num" data-fmt="signed" data-source="q2_regimes" data-field="diff" data-where="id=soft_all">—</span> for group models weighted by membership.</p>
+      </div>
+      <div class="card" id="q2-regime-table">
+        <h3>Log loss by group</h3>
+        <div class="tbl">
+          <table data-source="q2_regimes" data-row-key="regime">
+            <thead><tr><th data-field="way">Way of predicting</th><th class="n">All</th><th class="n">Even</th><th class="n">Middle</th><th class="n">Lopsided</th></tr></thead>
+            <tbody data-draw="q2-regime-table"></tbody>
+          </table>
+        </div>
+        <p class="cap">Lower is better; the best in each column is in bold. Group models lose most in the lopsided group, which has the fewest training matches. The groups are cut points on one continuous variable rather than natural clusters, so one global model that uses the gap as a feature works best.</p>
+      </div>
+    </div>
+    <p class="muted">Finer detail: five bins of the strength gap of roughly equal size, and a regression that holds other traits fixed. Bins of similar size keep enough matches in each bin for a fair comparison; the three groups above are the ones used for modelling.</p>
+    <div class="two">
+      <div class="card" id="q2-gap">
+        <h3>The closer the two teams, the harder the match</h3>
+        <div class="bars dash-skeleton" data-draw="q2-quint" data-source="q2_quintiles" role="img" aria-label="Our model's improvement over each strength gap bin's usual outcome shares"></div>
+        <p class="cap">Matches split into five bins of roughly equal size by the strength gap (cut points from earlier seasons). In the closest bin our model improves on the usual outcome shares by <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_model" data-where="group=Gap Q1">—</span>, in the widest by <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_model" data-where="group=Gap Q5">—</span>. In the closest 40% of matches even the bookmakers improve by less than 1% (<span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_market" data-where="group=Gap Q1">—</span> and <span class="fig dash-skeleton" data-draw="num" data-fmt="pct1" data-source="q2_quintiles" data-field="skill_market" data-where="group=Gap Q2">—</span>).</p>
+      </div>
       <div class="card" id="q2-regression">
         <h3>What makes a match hard? All traits together</h3>
         <div class="legend"><span><i class="sw" data-sw="1"></i>Betting market</span><span><i class="sw" data-sw="0"></i>Our model</span><span>Filled = significant</span></div>
         <div class="ci-plot dash-skeleton" data-draw="q2-reg" data-source="q2_regression" role="img" aria-label="Regression effects of eight pre-match traits on match difficulty, with 95% intervals"></div>
-        <p class="cap">Left of zero means the trait makes a match easier to predict. With the other traits held fixed, the strength gap is still the clearest factor for both. These measured traits explain only a small share of match-to-match variation (R² <span class="fig dash-skeleton" data-draw="num" data-fmt="pct" data-source="q2_regression" data-field="r2" data-where="id=market_abs_gd38_diff">—</span> for the market).</p>
+        <p class="cap">Left of zero means the trait makes a match easier to predict. With the other traits held fixed, the strength gap is still the clearest factor for both. These measured traits explain only a small share of match-to-match variation (R² <span class="fig dash-skeleton" data-draw="num" data-fmt="pct" data-source="q2_regression" data-field="r2" data-where="id=market_abs_gd38_diff">—</span> for the market). Difficulty is how much a forecast's log loss differs from simply using past outcome shares.</p>
       </div>
+    </div>
+    <details>
+      <summary>Other traits, one at a time</summary>
       <div class="card" id="q2-traits">
-        <h3>Other traits, one at a time</h3>
         <div class="tbl">
           <table data-source="q2_traits" data-row-key="group">
             <thead><tr><th data-field="group">Matches</th><th class="n" data-field="matches">Count</th><th class="n" data-field="draw">Draws</th><th class="n" data-field="skill_market">Market skill</th><th class="n" data-field="skill_model">Model skill</th></tr></thead>
@@ -376,7 +402,7 @@ window.dash = (() => {
         </div>
         <p class="cap">Skill = improvement over that group's usual outcome shares. Season stage and promoted clubs make no clear difference once the strength gap is accounted for.</p>
       </div>
-    </div>
+    </details>
   </section>
 
   <section id="q3">
@@ -442,7 +468,8 @@ window.dash = (() => {
     <dl>
       <div><dt>Why not use the odds as a model input?</dt><dd>The model would mostly copy the odds, and we could no longer tell what public data can do on its own. We use the market only as a yardstick.</dd></div>
       <div><dt>Why an ensemble?</dt><dd>The top models are nearly tied, so picking one is partly luck. Averaging the five best smooths out each one's quirks, and it is significantly better than the best single model.</dd></div>
-      <div><dt>Why no clustering?</dt><dd>We tried clustering matches on all pre-match features. There are no natural groups, and the clusters did not differ in how predictable they were. A regression answers "what makes a match hard" directly.</dd></div>
+      <div><dt>Why cluster on only one feature?</dt><dd>Question 1 picked the goal difference gap on the validation seasons in every fold. The other strength measures (shots on target, player ratings) are highly correlated with it, and grouping on three gap variables or simply in thirds gives the same picture.</dd></div>
+      <div><dt>Are the groups real clusters?</dt><dd>No. The gap has one skewed distribution, and the mixture needs several components only to fit its shape. The groups are cut points chosen by the data, which is also why separate group models do not help.</dd></div>
       <div><dt>Why are the bookmakers better?</dt><dd>We see where, not exactly why: in the first ten rounds there is no clear difference, and from round 11 they are clearly better. A likely reason is that they react to injuries, team news and line-ups during the season, which our data does not have.</dd></div>
       <div><dt>What data is missing?</dt><dd>Injuries, line-up news and rotation. Home advantage also fell over these seasons, so models trained on older seasons overrate home wins.</dd></div>
       <div><dt>What would you do with more time?</dt><dd>Fix the draw bias we share with the bookmakers, add team news, and weight recent seasons more.</dd></div>
@@ -694,13 +721,63 @@ dash.draw('q1-all', (tb) => fillTable(tb, 'q1_models', [
 
 <script>
 (() => {
-// Q2: our model's skill by strength-gap quintile
+// Q2: market and model skill in the three groups
+dash.draw('q2-groups', (el) => {
+  const rows = EPL.ready(el, 'q2_groups', 'The group results did not load.');
+  if (!rows) return;
+  const g = rows.filter((r) => r.segment !== 'all');
+  const vals = g.flatMap((r) => [r.skill_market, r.skill_model]);
+  const ci = (lo, hi) => `95% CI ${EPL.f.pct1(lo)} to ${EPL.f.pct1(hi)}`;
+  EPL.bars(el, g.map((r) => ({
+    name: `${r.label} (${EPL.f.int(r.n)} test matches, ${EPL.f.pct(r.draw_rate)} draws)`,
+    bars: [
+      { label: 'Market', value: r.skill_market, color: dash.colors[1],
+        tip: `Betting market: ${EPL.f.pct1(r.skill_market)} better than the group's past outcome shares (${ci(r.skill_market_lo, r.skill_market_hi)})` },
+      { label: 'Our model', value: r.skill_model, color: dash.colors[0],
+        tip: `Our model: ${EPL.f.pct1(r.skill_model)} better than the group's past outcome shares (${ci(r.skill_model_lo, r.skill_model_hi)})` },
+    ],
+  })), Math.min(0, d3.min(vals)), Math.max(0, d3.max(vals)), EPL.f.pct1);
+});
+
+// Q2: the final model with group models, against one global model
+const WAYS = ['global', 'hard', 'soft', 'blend', 'tuned'];
+const SEGS = ['all', 'even', 'middle', 'lopsided'];
+dash.draw('q2-regimes', (el) => {
+  const rows = EPL.ready(el, 'q2_regimes', 'The group model results did not load.');
+  if (!rows) return;
+  EPL.ci(el, WAYS.slice(1).map((w) => rows.find((r) => r.regime === w && r.segment === 'all')).filter(Boolean).map((r) => ({
+    name: r.way,
+    series: [{ value: r.diff, lo: r.ci_lo, hi: r.ci_hi, color: dash.colors[0], sig: r.verdict !== 'No clear change',
+      tip: `${r.way}: log loss ${EPL.f.ll(r.log_loss)}, ${EPL.f.signed(r.diff)} against one global model (95% CI ${EPL.f.signed(r.ci_lo)} to ${EPL.f.signed(r.ci_hi)})` }],
+  })));
+});
+dash.draw('q2-regime-table', (tb) => {
+  const g = dash.data('q2_regimes');
+  tb.replaceChildren();
+  if (g.status !== 'ok') return;
+  const best = Object.fromEntries(SEGS.map((s) => [s, d3.min(g.data.filter((r) => r.segment === s), (r) => r.log_loss)]));
+  WAYS.forEach((w) => {
+    const rs = g.data.filter((r) => r.regime === w);
+    if (!rs.length) return;
+    const tr = tb.insertRow();
+    tr.dataset.key = w;
+    tr.insertCell().textContent = rs[0].way;
+    SEGS.forEach((s) => {
+      const r = rs.find((x) => x.segment === s);
+      const td = tr.insertCell();
+      td.className = 'n' + (r && r.log_loss === best[s] ? ' best' : '');
+      td.textContent = r ? EPL.f.ll(r.log_loss) : '—';
+    });
+  });
+});
+
+// Q2: our model's skill by strength gap bin (quintiles)
 dash.draw('q2-quint', (el) => {
   const rows = EPL.ready(el, 'q2_quintiles', 'The strength-gap results did not load.');
   if (!rows) return;
   const vals = rows.map((r) => r.skill_model);
   EPL.bars(el, rows.map((r) => ({
-    name: `Strength gap ${r.label} (${EPL.f.int(r.matches)} matches, ${EPL.f.pct(r.draw)} draws)`,
+    name: `${r.label} (${EPL.f.int(r.matches)} matches, ${EPL.f.pct(r.draw)} draws)`,
     bars: [{ value: r.skill_model, color: dash.colors[0],
       tip: `Our model: ${EPL.f.pct1(r.skill_model)} better than the group's usual outcome shares (95% CI ${EPL.f.pct1(r.skill_model_lo)} to ${EPL.f.pct1(r.skill_model_hi)})` }],
   })), Math.min(0, d3.min(vals)), Math.max(0, d3.max(vals)), EPL.f.pct1);
@@ -878,7 +955,7 @@ dash.draw('match-hero', (el) => {
     return t;
   };
   const mid = el$('div', 'vs');
-  const grp = el$('div', 'cap', 'Strength gap: ' + r.group);
+  const grp = el$('div', 'cap', 'Group: ' + r.group);
   grp.dataset.source = 'matches'; grp.dataset.field = 'group'; grp.dataset.where = where;
   mid.append(el$('div', 'vs-word', 'vs'), el$('div', 'cap', MATCH_DATE(r.date)), grp);
   const teams = el$('div', 'teams');
